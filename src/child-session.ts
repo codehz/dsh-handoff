@@ -9,6 +9,7 @@ import {
   type SessionEvent,
   type SessionHeader,
 } from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-permission-presets'
 import type {} from '@deepseek-ai/dsh-session-title'
 import type { Workspace } from '@deepseek-ai/dsh-workspace'
 import { HANDOFF_PLUGIN } from './result.js'
@@ -79,6 +80,15 @@ export async function createHandoffChild(
     signal,
     ...setup === undefined ? {} : { setup },
   })
+
+  // A seeded session is initialized from the deployment's low-level sandbox
+  // fallback rather than the user's default permission preset. Handoff seeds a
+  // context message but should otherwise behave like a newly created DSH
+  // session, so explicitly apply that user default after publication.
+  const permissionPresets = ctx.get('permissionPresets')
+  if (permissionPresets !== undefined) {
+    permissionPresets.set(handle.agent.session, permissionPresets.defaultPreset)
+  }
 
   const title = childTitle(source.session)
   try {

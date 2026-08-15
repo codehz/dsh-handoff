@@ -102,6 +102,7 @@ interface Harness {
   readonly agents: StubAgents
   readonly agent: Agent
   readonly session: Session
+  readonly permissionSelections: string[]
 }
 
 async function harness(options: {
@@ -112,8 +113,15 @@ async function harness(options: {
   const ctx = new Context()
   const llm = new StubLlm()
   const agents = new StubAgents()
+  const permissionSelections: string[] = []
   ctx.provide('llm', llm as never)
   ctx.provide('agents', agents as never)
+  ctx.provide('permissionPresets', {
+    defaultPreset: 'danger-full-access',
+    set: (_session: Session, name: string) => {
+      permissionSelections.push(name)
+    },
+  } as never)
   ctx.provide('agentPresets', {
     mount: async (_agentCtx: Context, id?: string) => {
       agents.mounts.push(id)
@@ -147,7 +155,7 @@ async function harness(options: {
     options: { provider: 'test', model: 'test-model' },
     inbox: { hasPending: options.pending === true },
   } as unknown as Agent
-  return { ctx, llm, agents, agent, session }
+  return { ctx, llm, agents, agent, session, permissionSelections }
 }
 
 async function run(
@@ -233,6 +241,7 @@ describe('/handoff', () => {
     expect(created?.seed).toHaveLength(1)
     expect(created?.seed?.[0]?.type).toBe('user/message')
     expect(test.agents.mounts).toEqual(['standard'])
+    expect(test.permissionSelections).toEqual(['danger-full-access'])
 
     const child = test.agents.children.get(childId!)
     expect(child).toBeDefined()

@@ -35,7 +35,7 @@ dsh plugin --profile web add /path/to/dsh-handoff
 |---|---|
 | 源会话 | 只记 `command/run` + `command/done` |
 | 生成 | 回放上次 routed 请求的 system/tools + 当前 surface，把交接指令作为最后一条 user，走 `ctx.llm.stream`（`purpose: compaction`） |
-| 子会话 | `parentSession` 指向源会话，复制 cwd / preset / model；seed 一条 `user/message`（`plugin: handoff`） |
+| 子会话 | `parentSession` 指向源会话，复制 cwd / agent preset / model；seed 一条 `user/message`（`plugin: handoff`），权限使用 DSH 为新会话配置的默认 preset |
 | 工作区 | 若源会话在某个 workspace 里，会 `attachSession` |
 | 不迁移 | goal / todo / plan / jobs / subagent / terminal 留在旧会话 |
 
