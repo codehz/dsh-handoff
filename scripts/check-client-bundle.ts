@@ -7,6 +7,12 @@ if (
 ) {
   throw new Error('client bundle does not register the dsh-handoff module id')
 }
+if (
+  !bundle.includes('conversation.chat.assistant-actions')
+  || !bundle.includes('--direct-message=')
+) {
+  throw new Error('client bundle does not contain the direct handoff action')
+}
 if (/require\(["'](?:node:|fs["']|path["']|module["'])/.test(bundle)) {
   throw new Error('client bundle contains a Node builtin require')
 }

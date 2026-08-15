@@ -7,9 +7,11 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { CommandInvocation, CommandResult } from '@deepseek-ai/dsh-commands'
 import z from '@deepseek-ai/schemastery'
 import { createHandoffChild } from './child-session.js'
+import { parseHandoffRequest } from './direct.js'
 import { generateHandoffDocument } from './generate.js'
 import { formatHandoffSuccess } from './result.js'
 
+export { directHandoffCommand, DIRECT_HANDOFF_PREFIX, parseHandoffRequest } from './direct.js'
 export { formatHandoffSuccess, parseHandoffSessionId, HANDOFF_PLUGIN, HANDOFF_SUCCESS_PREFIX } from './result.js'
 export { renderHandoffInstruction, wrapHandoffContext } from './prompt.js'
 
@@ -73,15 +75,21 @@ async function executeHandoff(
   const gate = admissionError(invocation.agent, invocation.signal)
   if (gate !== undefined) return gate
 
-  const focus = normalizeFocus(invocation.rawInput)
+  const request = parseHandoffRequest(invocation.rawInput)
+  if (request.kind === 'invalid-direct') {
+    return { kind: 'error', text: 'Direct handoff request is invalid.' }
+  }
+
   try {
-    const document = await generateHandoffDocument(
-      ctx,
-      invocation.agent,
-      focus,
-      config,
-      invocation.signal,
-    )
+    const document = request.kind === 'direct'
+      ? directHandoffDocument(invocation.agent, request.messageId)
+      : await generateHandoffDocument(
+          ctx,
+          invocation.agent,
+          request.focus,
+          config,
+          invocation.signal,
+        )
     if (invocation.signal.aborted) return { kind: 'error', text: 'Handoff cancelled.' }
     const created = await createHandoffChild(ctx, invocation.agent, document, invocation.signal)
     const text = created.attachWarning === undefined
@@ -121,7 +129,21 @@ function countMessages(agent: Agent): number {
   return count
 }
 
-function normalizeFocus(rawInput: string): string | undefined {
-  const focus = rawInput.trim()
-  return focus.length === 0 ? undefined : focus
+function directHandoffDocument(agent: Agent, requestedMessageId: string): string {
+  for (let index = agent.session.events.length - 1; index >= 0; index -= 1) {
+    const event = agent.session.events[index]
+    if (event?.type !== 'assistant/message') continue
+    if (String(event.data.message.id) !== requestedMessageId) {
+      throw new Error('The selected response is no longer the latest model message')
+    }
+    const document = event.data.message.content
+      .filter((block): block is Extract<typeof block, { type: 'text' }> => block.type === 'text')
+      .map(block => block.text)
+      .join('\n')
+    if (document.trim().length === 0) {
+      throw new Error('The latest model message has no text to hand off')
+    }
+    return document
+  }
+  throw new Error('No model message is available for direct handoff')
 }

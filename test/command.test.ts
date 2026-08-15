@@ -10,6 +10,7 @@ import {
 } from '@deepseek-ai/dsh-llm'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
 import * as handoff from '../src/index.js'
+import { directHandoffCommand } from '../src/direct.js'
 import { formatHandoffSuccess } from '../src/result.js'
 
 const DOCUMENT = [
@@ -21,6 +22,14 @@ const DOCUMENT = [
 
 interface LlmCall {
   readonly options: GenerateOptions
+}
+
+function latestAssistantId(session: Session): string {
+  for (let index = session.events.length - 1; index >= 0; index -= 1) {
+    const event = session.events[index]
+    if (event?.type === 'assistant/message') return String(event.data.message.id)
+  }
+  throw new Error('fixture has no assistant message')
 }
 
 function appendExchange(session: Session, turn: number, user: string, assistant: string): void {
@@ -252,6 +261,71 @@ describe('/handoff', () => {
     expect(test.session.deriveMessages().map(message => message.role)).toEqual(['user', 'assistant'])
   })
 
+  test('creates a handoff from the latest model text without calling the LLM', async () => {
+    const test = await harness()
+    test.session.append('assistant/message', {
+      turn: 2,
+      step: 1,
+      message: createMessage({
+        role: 'assistant',
+        content: [
+          { type: 'text', text: '## Complete plan' },
+          { type: 'reasoning', text: 'private reasoning' },
+          { type: 'text', text: '1. Continue' },
+        ],
+        source: { kind: 'model', provider: 'test', model: 'test-model' },
+      }),
+    }, { surfaceOp: 'append' })
+    const messageId = latestAssistantId(test.session)
+    const execution = await run(test, directHandoffCommand(messageId))
+
+    expect(execution.result.kind).toBe('success')
+    expect(test.llm.calls).toHaveLength(0)
+    const childId = execution.result.kind === 'success'
+      ? execution.result.text?.slice('Handoff started in session '.length)
+      : undefined
+    const child = test.agents.children.get(childId!)
+    expect(child).toBeDefined()
+    const content = JSON.stringify(child!.deriveMessages()[0]?.content)
+    expect(content).toContain('## Complete plan\\n1. Continue')
+    expect(content).not.toContain('private reasoning')
+  })
+
+  test('rejects stale, malformed, and textless direct handoff requests', async () => {
+    const stale = await harness()
+    const staleId = latestAssistantId(stale.session)
+    appendExchange(stale.session, 2, 'new request', 'newer response')
+    expect((await run(stale, directHandoffCommand(staleId))).result).toEqual({
+      kind: 'error',
+      text: 'Handoff failed: The selected response is no longer the latest model message',
+    })
+    expect(stale.llm.calls).toHaveLength(0)
+    expect(stale.agents.last).toBeUndefined()
+
+    const malformed = await harness()
+    expect((await run(malformed, '/handoff --direct-message=')).result).toEqual({
+      kind: 'error',
+      text: 'Direct handoff request is invalid.',
+    })
+    expect(malformed.llm.calls).toHaveLength(0)
+
+    const textless = await harness()
+    textless.session.append('assistant/message', {
+      turn: 2,
+      step: 1,
+      message: createMessage({
+        role: 'assistant',
+        content: [{ type: 'reasoning', text: 'private reasoning' }],
+        source: { kind: 'model', provider: 'test', model: 'test-model' },
+      }),
+    }, { surfaceOp: 'append' })
+    const textlessId = latestAssistantId(textless.session)
+    expect((await run(textless, directHandoffCommand(textlessId))).result).toEqual({
+      kind: 'error',
+      text: 'Handoff failed: The latest model message has no text to hand off',
+    })
+    expect(textless.agents.last).toBeUndefined()
+  })
 
   test('surfaces empty generation and abort without creating a child', async () => {
     const empty = await harness()
