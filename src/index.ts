@@ -130,20 +130,30 @@ function countMessages(agent: Agent): number {
 }
 
 function directHandoffDocument(agent: Agent, requestedMessageId: string): string {
-  for (let index = agent.session.events.length - 1; index >= 0; index -= 1) {
-    const event = agent.session.events[index]
+  let found: (typeof agent.session.events)[number] | undefined
+  for (const event of agent.session.events) {
     if (event?.type !== 'assistant/message') continue
-    if (String(event.data.message.id) !== requestedMessageId) {
-      throw new Error('The selected response is no longer the latest model message')
-    }
-    const document = event.data.message.content
-      .filter((block): block is Extract<typeof block, { type: 'text' }> => block.type === 'text')
-      .map(block => block.text)
-      .join('\n')
-    if (document.trim().length === 0) {
-      throw new Error('The latest model message has no text to hand off')
-    }
-    return document
+    if (String(event.data.message.id) === requestedMessageId) found = event
   }
-  throw new Error('No model message is available for direct handoff')
+  if (found?.type !== 'assistant/message') {
+    throw new Error('No model message is available for direct handoff')
+  }
+
+  const turn = found.data.turn
+  let lastInTurn = found
+  for (const event of agent.session.events) {
+    if (event?.type === 'assistant/message' && event.data.turn === turn) lastInTurn = event
+  }
+  if (lastInTurn !== found) {
+    throw new Error('The selected response is not the last model message of its turn')
+  }
+
+  const document = found.data.message.content
+    .filter((block): block is Extract<typeof block, { type: 'text' }> => block.type === 'text')
+    .map(block => block.text)
+    .join('\n')
+  if (document.trim().length === 0) {
+    throw new Error('The selected model message has no text to hand off')
+  }
+  return document
 }

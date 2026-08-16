@@ -5,7 +5,7 @@ import {
   directHandoffCommand,
   parseHandoffRequest,
 } from '../src/direct.js'
-import { latestDirectMessageId } from '../src/client/direct-action.js'
+import { isDirectHandoffMessage } from '../src/client/direct-action.js'
 
 function messageId(text: string): ReturnType<typeof createMessage>['id'] {
   return createMessage({
@@ -37,26 +37,50 @@ describe('direct handoff command protocol', () => {
   })
 })
 
-describe('latest direct handoff action', () => {
-  test('selects only the latest finalized assistant with visible text', () => {
+describe('direct handoff action visibility', () => {
+  test('selects the last text assistant of every completed turn', () => {
     const older = messageId('older')
     const latest = messageId('latest')
-    expect(latestDirectMessageId(snapshot([
-      { kind: 'assistant', messageId: older, blocks: [{ kind: 'text', text: 'older' }] },
+    const nodes = snapshot([
+      { kind: 'assistant', turn: 1, messageId: older, blocks: [{ kind: 'text', text: 'older' }] },
       { kind: 'user', content: [] },
-      { kind: 'assistant', messageId: latest, blocks: [{ kind: 'text', text: 'latest' }] },
-    ]))).toBe(latest)
+      { kind: 'assistant', turn: 2, messageId: latest, blocks: [{ kind: 'text', text: 'latest' }] },
+    ])
+    expect(isDirectHandoffMessage(nodes, older)).toBe(true)
+    expect(isDirectHandoffMessage(nodes, latest)).toBe(true)
   })
 
-  test('does not fall back past a textless or interrupted latest response', () => {
+  test('ignores a later textless or interrupted closer without hiding earlier turns', () => {
     const older = messageId('older')
-    expect(latestDirectMessageId(snapshot([
-      { kind: 'assistant', messageId: older, blocks: [{ kind: 'text', text: 'older' }] },
-      { kind: 'assistant', messageId: messageId('tool'), blocks: [{ kind: 'tool-call' }] },
-    ]))).toBeUndefined()
-    expect(latestDirectMessageId(snapshot([
-      { kind: 'assistant', messageId: older, blocks: [{ kind: 'text', text: 'older' }] },
-      { kind: 'assistant', blocks: [{ kind: 'text', text: 'partial' }], interrupted: true },
-    ]))).toBeUndefined()
+    const tool = messageId('tool')
+    expect(isDirectHandoffMessage(snapshot([
+      { kind: 'assistant', turn: 1, messageId: older, blocks: [{ kind: 'text', text: 'older' }] },
+      { kind: 'assistant', turn: 2, messageId: tool, blocks: [{ kind: 'tool-call' }] },
+    ]), older)).toBe(true)
+    expect(isDirectHandoffMessage(snapshot([
+      { kind: 'assistant', turn: 1, messageId: older, blocks: [{ kind: 'text', text: 'older' }] },
+      { kind: 'assistant', turn: 2, messageId: tool, blocks: [{ kind: 'tool-call' }] },
+    ]), tool)).toBe(false)
+    expect(isDirectHandoffMessage(snapshot([
+      { kind: 'assistant', turn: 1, messageId: older, blocks: [{ kind: 'text', text: 'older' }] },
+      { kind: 'assistant', turn: 2, blocks: [{ kind: 'text', text: 'partial' }], interrupted: true },
+    ]), older)).toBe(true)
+  })
+
+  test('hides a closer that is not last in its turn or is followed by later transcript', () => {
+    const first = messageId('first')
+    const last = messageId('last')
+    expect(isDirectHandoffMessage(snapshot([
+      { kind: 'assistant', turn: 1, messageId: first, blocks: [{ kind: 'text', text: 'first' }] },
+      { kind: 'assistant', turn: 1, messageId: last, blocks: [{ kind: 'text', text: 'last' }] },
+    ]), first)).toBe(false)
+    expect(isDirectHandoffMessage(snapshot([
+      { kind: 'assistant', turn: 1, messageId: first, blocks: [{ kind: 'text', text: 'first' }] },
+      { kind: 'assistant', turn: 1, messageId: last, blocks: [{ kind: 'text', text: 'last' }] },
+    ]), last)).toBe(true)
+    expect(isDirectHandoffMessage(snapshot([
+      { kind: 'assistant', turn: 1, messageId: last, blocks: [{ kind: 'text', text: 'last' }] },
+      { kind: 'tool-result', callId: 'call' },
+    ]), last)).toBe(false)
   })
 })

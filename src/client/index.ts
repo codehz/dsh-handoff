@@ -5,7 +5,7 @@ import { parseHandoffSessionId } from '../result.js'
 
 export { directHandoffCommand, DIRECT_HANDOFF_PREFIX } from '../direct.js'
 export { formatHandoffSuccess, parseHandoffSessionId, HANDOFF_PLUGIN } from '../result.js'
-export { latestDirectMessageId } from './direct-action.js'
+export { isDirectHandoffMessage } from './direct-action.js'
 
 export const inject = ['sessions', 'slots', 'locale'] as const
 

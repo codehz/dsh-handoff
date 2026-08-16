@@ -291,16 +291,39 @@ describe('/handoff', () => {
     expect(content).not.toContain('private reasoning')
   })
 
-  test('rejects stale, malformed, and textless direct handoff requests', async () => {
-    const stale = await harness()
-    const staleId = latestAssistantId(stale.session)
-    appendExchange(stale.session, 2, 'new request', 'newer response')
-    expect((await run(stale, directHandoffCommand(staleId))).result).toEqual({
+  test('creates a handoff from an earlier turn after a newer exchange exists', async () => {
+    const earlier = await harness()
+    const earlierId = latestAssistantId(earlier.session)
+    appendExchange(earlier.session, 2, 'new request', 'newer response')
+    const execution = await run(earlier, directHandoffCommand(earlierId))
+    expect(execution.result.kind).toBe('success')
+    expect(earlier.llm.calls).toHaveLength(0)
+    const childId = execution.result.kind === 'success'
+      ? execution.result.text?.slice('Handoff started in session '.length)
+      : undefined
+    const content = JSON.stringify(earlier.agents.children.get(childId!)?.deriveMessages()[0]?.content)
+    expect(content).toContain('working on it')
+    expect(content).not.toContain('newer response')
+  })
+
+  test('rejects mid-turn, malformed, and textless direct handoff requests', async () => {
+    const midTurn = await harness()
+    const firstId = latestAssistantId(midTurn.session)
+    midTurn.session.append('assistant/message', {
+      turn: 1,
+      step: 2,
+      message: createMessage({
+        role: 'assistant',
+        content: [{ type: 'text', text: 'later in the same turn' }],
+        source: { kind: 'model', provider: 'test', model: 'test-model' },
+      }),
+    }, { surfaceOp: 'append' })
+    expect((await run(midTurn, directHandoffCommand(firstId))).result).toEqual({
       kind: 'error',
-      text: 'Handoff failed: The selected response is no longer the latest model message',
+      text: 'Handoff failed: The selected response is not the last model message of its turn',
     })
-    expect(stale.llm.calls).toHaveLength(0)
-    expect(stale.agents.last).toBeUndefined()
+    expect(midTurn.llm.calls).toHaveLength(0)
+    expect(midTurn.agents.last).toBeUndefined()
 
     const malformed = await harness()
     expect((await run(malformed, '/handoff --direct-message=')).result).toEqual({
@@ -322,7 +345,7 @@ describe('/handoff', () => {
     const textlessId = latestAssistantId(textless.session)
     expect((await run(textless, directHandoffCommand(textlessId))).result).toEqual({
       kind: 'error',
-      text: 'Handoff failed: The latest model message has no text to hand off',
+      text: 'Handoff failed: The selected model message has no text to hand off',
     })
     expect(textless.agents.last).toBeUndefined()
   })

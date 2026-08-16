@@ -81,22 +81,53 @@ function HandoffIcon() {
   }))
 }
 
-/** Return the latest finalized model message only when it has visible text. */
-export function latestDirectMessageId(snapshot: ConversationSnapshot): DirectMessageId | undefined {
-  for (let index = snapshot.nodes.length - 1; index >= 0; index -= 1) {
+const LATER_TRANSCRIPT_KINDS = new Set([
+  'tool-result',
+  'turn-error',
+  'model-retry',
+  'turn-max-tokens',
+])
+
+function hasVisibleText(node: AssistantMessageNode): boolean {
+  return node.blocks.some(block => block.kind === 'text' && block.text.trim().length > 0)
+}
+
+/**
+ * Whether this finalized assistant is a turn-tail direct-handoff target.
+ * Matches fork's clickable rule: last assistant of its turn, visible text, nothing after it.
+ */
+export function isDirectHandoffMessage(
+  snapshot: ConversationSnapshot,
+  messageId: DirectMessageId,
+): boolean {
+  let target: AssistantMessageNode | undefined
+  let lastInTurn: AssistantMessageNode | undefined
+  let targetIndex = -1
+  for (let index = 0; index < snapshot.nodes.length; index += 1) {
     const node = snapshot.nodes[index]
     if (node?.kind !== 'assistant') continue
-    if (node.messageId === undefined || node.interrupted === true) return undefined
-    const hasText = node.blocks.some(block => block.kind === 'text' && block.text.trim().length > 0)
-    return hasText ? node.messageId : undefined
+    if (node.messageId === messageId) {
+      target = node
+      targetIndex = index
+    }
+    if (target !== undefined && node.turn === target.turn) lastInTurn = node
   }
-  return undefined
+  if (target === undefined || lastInTurn !== target || target.interrupted === true) return false
+  if (!hasVisibleText(target)) return false
+
+  for (let index = targetIndex + 1; index < snapshot.nodes.length; index += 1) {
+    const node = snapshot.nodes[index]
+    if (node === undefined) continue
+    if (node.kind === 'assistant' && node.turn > target.turn) return true
+    if (node.kind === 'user') return true
+    if (LATER_TRANSCRIPT_KINDS.has(node.kind)) return false
+  }
+  return true
 }
 
 function DirectHandoffAction({ messageId, useSession, runDirect, t }: DirectActionProps) {
-  const latestMessageId = useSession(latestDirectMessageId)
+  const active = useSession(snapshot => isDirectHandoffMessage(snapshot, messageId))
   const [pending, setPending] = useState(false)
-  const active = latestMessageId === messageId
   const label = pending ? t('direct.pending') : t('direct.action')
 
   const onClick = useCallback(() => {
@@ -117,7 +148,7 @@ function DirectHandoffAction({ messageId, useSession, runDirect, t }: DirectActi
   }, createElement(HandoffIcon))
 }
 
-/** Register locale copy and the latest-assistant action contribution. */
+/** Register locale copy and the per-turn-tail action contribution. */
 export function registerDirectHandoffAction(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register('handoff', { zh, en }), 'handoff: client dictionaries')
   ctx.slots.inject('conversation.chat.assistant-actions', () => ctx.slots.register({
