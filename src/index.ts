@@ -1,22 +1,28 @@
 /**
- * Host plugin: register `/handoff` and create a child session with generated context.
+ * Host plugin: register `/handoff` and replace the current session surface with
+ * one handoff checkpoint.
  * @module dsh-handoff
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { CommandInvocation, CommandResult } from '@deepseek-ai/dsh-commands'
 import z from '@deepseek-ai/schemastery'
-import { createHandoffChild } from './child-session.js'
+import {
+  applyHandoffCheckpoint,
+  HandoffSurfaceChangedError,
+  snapshotHandoffSurface,
+} from './checkpoint.js'
 import { parseHandoffRequest } from './direct.js'
 import { generateHandoffDocument } from './generate.js'
 import { formatHandoffSuccess } from './result.js'
 
+export { applyHandoffCheckpoint, HandoffSurfaceChangedError, snapshotHandoffSurface } from './checkpoint.js'
 export { directHandoffCommand, DIRECT_HANDOFF_PREFIX, parseHandoffRequest } from './direct.js'
-export { formatHandoffSuccess, parseHandoffSessionId, HANDOFF_PLUGIN, HANDOFF_SUCCESS_PREFIX } from './result.js'
+export { formatHandoffSuccess, HANDOFF_PLUGIN, HANDOFF_SUCCESS_TEXT } from './result.js'
 export { renderHandoffInstruction, wrapHandoffContext } from './prompt.js'
 
 export const name = 'handoff'
-export const inject = ['commands', 'agents', 'llm']
+export const inject = ['commands', 'llm']
 
 export interface Config {
   /** Generation cap for the oneshot handoff request. */
@@ -31,11 +37,7 @@ interface ResolvedConfig {
   readonly maxTokens: number
 }
 
-/**
- * Register `/handoff` for every composed human-command adapter.
- * @param ctx - host context with commands, agents, and llm.
- * @param config - optional generation limits.
- */
+/** Register `/handoff` for every composed human-command adapter. */
 export function apply(ctx: Context, config: Config): void {
   const resolved: ResolvedConfig = { maxTokens: config.maxTokens ?? 8192 }
   const active = new Map<string, Promise<CommandResult>>()
@@ -60,7 +62,7 @@ export function apply(ctx: Context, config: Config): void {
     yield async () => { await Promise.allSettled(active.values()) }
     yield ctx.commands.register({
       name: 'handoff',
-      description: 'Hand off session context to a new session',
+      description: 'Replace this session context with a handoff checkpoint',
       input: { hint: '[focus instructions]' },
       handler,
     })
@@ -81,23 +83,35 @@ async function executeHandoff(
   }
 
   try {
-    const document = request.kind === 'direct'
-      ? directHandoffDocument(invocation.agent, request.messageId)
-      : await generateHandoffDocument(
-          ctx,
-          invocation.agent,
-          request.focus,
-          config,
-          invocation.signal,
-        )
-    if (invocation.signal.aborted) return { kind: 'error', text: 'Handoff cancelled.' }
-    const created = await createHandoffChild(ctx, invocation.agent, document, invocation.signal)
-    const text = created.attachWarning === undefined
-      ? formatHandoffSuccess(created.sessionId)
-      : `${formatHandoffSuccess(created.sessionId)}. ${created.attachWarning}`
-    return { kind: 'success', text }
+    const checkpointSeq = await invocation.agent.runMaintenance(async (agentSignal) => {
+      const signal = AbortSignal.any([invocation.signal, agentSignal])
+      signal.throwIfAborted()
+      const surface = snapshotHandoffSurface(invocation.agent.session)
+      const document = request.kind === 'direct'
+        ? directHandoffDocument(invocation.agent, request.messageId)
+        : await generateHandoffDocument(
+            ctx,
+            invocation.agent,
+            request.focus,
+            config,
+            signal,
+          )
+      signal.throwIfAborted()
+      return applyHandoffCheckpoint(invocation.agent.session, surface, document)
+    })
+    return {
+      kind: 'success',
+      text: formatHandoffSuccess(),
+      sourceEventSeq: checkpointSeq,
+    }
   } catch (error: unknown) {
     if (invocation.signal.aborted) return { kind: 'error', text: 'Handoff cancelled.' }
+    if (error instanceof HandoffSurfaceChangedError) {
+      return {
+        kind: 'error',
+        text: 'The conversation changed while the handoff was being prepared. Nothing was replaced.',
+      }
+    }
     const message = error instanceof Error ? error.message : String(error)
     if (message === 'Handoff cancelled' || /abort/i.test(message)) {
       return { kind: 'error', text: 'Handoff cancelled.' }
@@ -114,19 +128,10 @@ function admissionError(agent: Agent, signal: AbortSignal): CommandResult | unde
       text: 'Handoff is unavailable because the agent is not idle.',
     }
   }
-  if (countMessages(agent) < 2) {
+  if (agent.session.surface.nodes.length === 0) {
     return { kind: 'error', text: 'Nothing to hand off (no messages yet)' }
   }
   return undefined
-}
-
-function countMessages(agent: Agent): number {
-  let count = 0
-  for (const seq of agent.session.surface.nodes) {
-    const event = agent.session.events[seq]
-    if (event?.type === 'user/message' || event?.type === 'assistant/message') count += 1
-  }
-  return count
 }
 
 function directHandoffDocument(agent: Agent, requestedMessageId: string): string {

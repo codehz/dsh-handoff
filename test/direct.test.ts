@@ -37,7 +37,7 @@ describe('direct handoff command protocol', () => {
   })
 })
 
-describe('direct handoff completion navigation', () => {
+describe('direct handoff command completion', () => {
   test('finds the settled result for the command issued by the button', () => {
     const line = directHandoffCommand('message-id')
     expect(directHandoffOutcome(snapshot([
@@ -46,18 +46,18 @@ describe('direct handoff completion navigation', () => {
         seq: 41,
         name: 'handoff',
         args: ' --direct-message=other-id',
-        outcome: { kind: 'success', text: 'Handoff started in session wrong' },
+        outcome: { kind: 'success', text: 'Handoff applied to another checkpoint' },
       },
       {
         kind: 'command',
         seq: 42,
         name: 'handoff',
         args: ' --direct-message=message-id',
-        outcome: { kind: 'success', text: 'Handoff started in session child' },
+        outcome: { kind: 'success', text: 'Handoff applied to the current session.' },
       },
     ]), line, 40)).toEqual({
       kind: 'success',
-      text: 'Handoff started in session child',
+      text: 'Handoff applied to the current session.',
     })
   })
 
@@ -69,7 +69,7 @@ describe('direct handoff completion navigation', () => {
         seq: 40,
         name: 'handoff',
         args: ' --direct-message=message-id',
-        outcome: { kind: 'success', text: 'Handoff started in session old' },
+        outcome: { kind: 'success', text: 'Handoff applied earlier' },
       },
       {
         kind: 'command',

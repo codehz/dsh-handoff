@@ -14,25 +14,33 @@ import type {
 } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type {} from '@deepseek-ai/dsh-client-ui-commands/client'
 import { directHandoffCommand } from '../direct.js'
-import { parseHandoffSessionId } from '../result.js'
-import {
-  openHandoffChildIfCurrent,
-  type HandoffNavigationSessions,
-} from './navigation.js'
 
 export type HandoffLocaleKey =
   | 'direct.action'
   | 'direct.pending'
+  | 'checkpoint.title'
+  | 'checkpoint.fallback'
+  | 'checkpoint.expand'
+  | 'checkpoint.collapse'
 
 const zh: Record<HandoffLocaleKey, string> = {
   'direct.action': '直接 Handoff',
-  'direct.pending': '正在创建 Handoff',
+  'direct.pending': '正在应用 Handoff',
+  'checkpoint.title': 'Handoff 上下文',
+  'checkpoint.fallback': '当前会话已从交接文档接续',
+  'checkpoint.expand': '展开 Handoff 文档',
+  'checkpoint.collapse': '收起 Handoff 文档',
 }
 
 const en: Record<HandoffLocaleKey, string> = {
   'direct.action': 'Direct handoff',
-  'direct.pending': 'Creating handoff',
+  'direct.pending': 'Applying handoff',
+  'checkpoint.title': 'Handoff context',
+  'checkpoint.fallback': 'This session now continues from the handoff document',
+  'checkpoint.expand': 'Expand handoff document',
+  'checkpoint.collapse': 'Collapse handoff document',
 }
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
@@ -71,7 +79,7 @@ function ensureActionCss(): void {
   document.head.appendChild(tag)
 }
 
-/** Outgoing-from-box glyph: pass this reply into a new session. */
+/** Outgoing-from-box glyph: replace this session context with the selected reply. */
 function HandoffIcon() {
   return createElement('svg', {
     width: 16,
@@ -155,10 +163,10 @@ function latestNodeSeq(snapshot: ConversationSnapshot): number {
   return latest
 }
 
-async function runDirectHandoff(
+export async function runDirectHandoff(
   session: SessionFace,
   line: string,
-): Promise<SessionId> {
+): Promise<void> {
   const afterSeq = latestNodeSeq(session.getSnapshot())
   let settle!: (outcome: SettledCommandOutcome) => void
   const settled = new Promise<SettledCommandOutcome>((resolve) => { settle = resolve })
@@ -178,9 +186,7 @@ async function runDirectHandoff(
     if (outcome.kind !== 'success') {
       throw new Error(outcome.text ?? 'Direct handoff failed')
     }
-    const childId = parseHandoffSessionId(outcome.text)
-    if (childId === undefined) throw new Error('Direct handoff returned no child session')
-    return childId as SessionId
+    return
   } finally {
     unsubscribe()
   }
@@ -221,16 +227,15 @@ export function registerDirectHandoffAction(ctx: ClientContext): void {
       runDirect: async (messageId: DirectMessageId): Promise<void> => {
         // Keep compatibility with rc.6's narrow SessionStore declaration; the
         // live runtime exposes the stable binding/session command and open faces.
-        const sessions = ctx.sessions as unknown as HandoffNavigationSessions & {
+        const sessions = ctx.sessions as unknown as {
           binding(id: SessionId): { session: SessionFace } | undefined
         }
         const session = sessions.binding(sessionId)?.session
         if (session === undefined) throw new Error('Handoff session is unavailable')
-        const childId = await runDirectHandoff(
+        await runDirectHandoff(
           session,
           directHandoffCommand(String(messageId)),
         )
-        openHandoffChildIfCurrent(sessions, sessionId, childId)
       },
     }),
   }, DirectHandoffAction))

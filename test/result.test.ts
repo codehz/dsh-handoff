@@ -1,21 +1,10 @@
 import { describe, expect, test } from 'bun:test'
-import { formatHandoffSuccess, parseHandoffSessionId } from '../src/result.js'
+import { formatHandoffSuccess, HANDOFF_PLUGIN, HANDOFF_SUCCESS_TEXT } from '../src/result.js'
 
-describe('handoff success text', () => {
-  test('round-trips a session id', () => {
-    const text = formatHandoffSuccess('session-abc')
-    expect(parseHandoffSessionId(text)).toBe('session-abc')
-  })
-
-  test('rejects missing, empty, and unrelated text', () => {
-    expect(parseHandoffSessionId(undefined)).toBeUndefined()
-    expect(parseHandoffSessionId('')).toBeUndefined()
-    expect(parseHandoffSessionId('Handoff cancelled.')).toBeUndefined()
-    expect(parseHandoffSessionId('Handoff started in session ')).toBeUndefined()
-  })
-
-  test('reads the id when a workspace warning follows', () => {
-    expect(parseHandoffSessionId(`${formatHandoffSuccess('session-abc')}. attach failed`))
-      .toBe('session-abc')
+describe('handoff result protocol', () => {
+  test('reports an in-place success without a child session id', () => {
+    expect(formatHandoffSuccess()).toBe(HANDOFF_SUCCESS_TEXT)
+    expect(HANDOFF_SUCCESS_TEXT).toBe('Handoff applied to the current session.')
+    expect(HANDOFF_PLUGIN).toBe('handoff')
   })
 })

@@ -54,10 +54,10 @@ Use exactly this structure:
 }
 
 /**
- * Wrap a generated handoff document for the new session's model-visible context.
+ * Wrap a generated handoff document as the current session's replacement context.
  * @param document - generated markdown.
  * @returns wrapped context text.
  */
 export function wrapHandoffContext(document: string): string {
-  return `<handoff-context>\n${document}\n</handoff-context>\n\nThe above is a handoff document from a previous session. Use this context to continue the work seamlessly.`
+  return `<handoff-context>\n${document}\n</handoff-context>\n\nThe above handoff document replaces the earlier context in this session. Use it to continue the work seamlessly.`
 }
