@@ -5,7 +5,7 @@ import {
   directHandoffCommand,
   parseHandoffRequest,
 } from '../src/direct.js'
-import { isDirectHandoffMessage } from '../src/client/direct-action.js'
+import { directHandoffOutcome, isDirectHandoffMessage } from '../src/client/direct-action.js'
 
 function messageId(text: string): ReturnType<typeof createMessage>['id'] {
   return createMessage({
@@ -34,6 +34,51 @@ describe('direct handoff command protocol', () => {
       kind: 'generate',
       focus: 'continue the plan',
     })
+  })
+})
+
+describe('direct handoff completion navigation', () => {
+  test('finds the settled result for the command issued by the button', () => {
+    const line = directHandoffCommand('message-id')
+    expect(directHandoffOutcome(snapshot([
+      {
+        kind: 'command',
+        seq: 41,
+        name: 'handoff',
+        args: ' --direct-message=other-id',
+        outcome: { kind: 'success', text: 'Handoff started in session wrong' },
+      },
+      {
+        kind: 'command',
+        seq: 42,
+        name: 'handoff',
+        args: ' --direct-message=message-id',
+        outcome: { kind: 'success', text: 'Handoff started in session child' },
+      },
+    ]), line, 40)).toEqual({
+      kind: 'success',
+      text: 'Handoff started in session child',
+    })
+  })
+
+  test('ignores old and still-running command nodes', () => {
+    const line = directHandoffCommand('message-id')
+    expect(directHandoffOutcome(snapshot([
+      {
+        kind: 'command',
+        seq: 40,
+        name: 'handoff',
+        args: ' --direct-message=message-id',
+        outcome: { kind: 'success', text: 'Handoff started in session old' },
+      },
+      {
+        kind: 'command',
+        seq: 41,
+        name: 'handoff',
+        args: ' --direct-message=message-id',
+        outcome: null,
+      },
+    ]), line, 40)).toBeUndefined()
   })
 })
 

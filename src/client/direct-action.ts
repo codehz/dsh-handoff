@@ -2,7 +2,9 @@ import { createElement, useCallback, useState } from 'react'
 import type {
   AssistantMessageNode,
   ClientContext,
+  CommandNode,
   ConversationSnapshot,
+  SessionFace,
   SessionId,
 } from '@deepseek-ai/dsh-client-runtime/client'
 import type {
@@ -13,6 +15,7 @@ import type {
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { directHandoffCommand } from '../direct.js'
+import { parseHandoffSessionId } from '../result.js'
 
 export type HandoffLocaleKey =
   | 'direct.action'
@@ -125,6 +128,60 @@ export function isDirectHandoffMessage(
   return true
 }
 
+type SettledCommandOutcome = NonNullable<CommandNode['outcome']>
+
+/** Find this button's newly settled command without relying on command/executed. */
+export function directHandoffOutcome(
+  snapshot: ConversationSnapshot,
+  line: string,
+  afterSeq: number,
+): SettledCommandOutcome | undefined {
+  const args = line.slice('/handoff'.length).trim()
+  for (const node of snapshot.nodes) {
+    if (node.kind !== 'command' || node.seq <= afterSeq) continue
+    if (node.name !== 'handoff' || node.args?.trim() !== args) continue
+    if (node.outcome !== null) return node.outcome
+  }
+  return undefined
+}
+
+function latestNodeSeq(snapshot: ConversationSnapshot): number {
+  let latest = -1
+  for (const node of snapshot.nodes) latest = Math.max(latest, node.seq)
+  return latest
+}
+
+async function runDirectHandoff(
+  session: SessionFace,
+  line: string,
+): Promise<SessionId> {
+  const afterSeq = latestNodeSeq(session.getSnapshot())
+  let settle!: (outcome: SettledCommandOutcome) => void
+  const settled = new Promise<SettledCommandOutcome>((resolve) => { settle = resolve })
+  const inspect = (): void => {
+    const outcome = directHandoffOutcome(session.getSnapshot(), line, afterSeq)
+    if (outcome !== undefined) settle(outcome)
+  }
+  const unsubscribe = session.subscribe(inspect)
+
+  try {
+    const admission = await session.command(line)
+    if (!admission.ok) throw new Error(`Direct handoff command failed: ${admission.error.message}`)
+    if (!admission.value.matched) throw new Error('Direct handoff command is unavailable')
+    inspect()
+
+    const outcome = await settled
+    if (outcome.kind !== 'success') {
+      throw new Error(outcome.text ?? 'Direct handoff failed')
+    }
+    const childId = parseHandoffSessionId(outcome.text)
+    if (childId === undefined) throw new Error('Direct handoff returned no child session')
+    return childId as SessionId
+  } finally {
+    unsubscribe()
+  }
+}
+
 function DirectHandoffAction({ messageId, useSession, runDirect, t }: DirectActionProps) {
   const active = useSession(snapshot => isDirectHandoffMessage(snapshot, messageId))
   const [pending, setPending] = useState(false)
@@ -158,15 +215,19 @@ export function registerDirectHandoffAction(ctx: ClientContext): void {
     locale: 'handoff',
     inject: (sessionId: SessionId) => ({
       runDirect: async (messageId: DirectMessageId): Promise<void> => {
-        // Keep this plugin compatible with the narrow SessionStore declaration
-        // shipped by older rc.6 client type bundles; the live runtime exposes
-        // the stable binding/session command face.
+        // Keep compatibility with rc.6's narrow SessionStore declaration; the
+        // live runtime exposes the stable binding/session command and open faces.
         const sessions = ctx.sessions as unknown as {
-          binding(id: SessionId): { session: { command(line: string): Promise<unknown> } } | undefined
+          binding(id: SessionId): { session: SessionFace } | undefined
+          open(id: SessionId): void
         }
         const session = sessions.binding(sessionId)?.session
         if (session === undefined) throw new Error('Handoff session is unavailable')
-        await session.command(directHandoffCommand(String(messageId)))
+        const childId = await runDirectHandoff(
+          session,
+          directHandoffCommand(String(messageId)),
+        )
+        sessions.open(childId)
       },
     }),
   }, DirectHandoffAction))
