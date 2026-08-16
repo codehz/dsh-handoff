@@ -1,6 +1,10 @@
 import type { ClientContext, SessionId } from '@deepseek-ai/dsh-client-runtime/client'
 import type {} from '@deepseek-ai/dsh-client-ui-commands/client'
 import { registerDirectHandoffAction } from './direct-action.js'
+import {
+  openHandoffChildIfCurrent,
+  type HandoffNavigationSessions,
+} from './navigation.js'
 import { parseHandoffSessionId } from '../result.js'
 
 export { directHandoffCommand, DIRECT_HANDOFF_PREFIX } from '../direct.js'
@@ -15,11 +19,11 @@ export const inject = ['sessions', 'slots', 'locale'] as const
  */
 export function apply(ctx: ClientContext): void {
   registerDirectHandoffAction(ctx)
-  ctx.on('command/executed', (_sessionId, name, result) => {
+  ctx.on('command/executed', (sessionId, name, result) => {
     if (name !== 'handoff' || result.kind !== 'success') return
     const childId = parseHandoffSessionId(result.text)
     if (childId === undefined) return
-    const sessions = ctx.sessions as unknown as { open(id: SessionId): void }
-    sessions.open(childId as SessionId)
+    const sessions = ctx.sessions as unknown as HandoffNavigationSessions
+    openHandoffChildIfCurrent(sessions, sessionId, childId as SessionId)
   })
 }

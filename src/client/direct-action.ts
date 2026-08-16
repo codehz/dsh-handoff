@@ -16,6 +16,10 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { directHandoffCommand } from '../direct.js'
 import { parseHandoffSessionId } from '../result.js'
+import {
+  openHandoffChildIfCurrent,
+  type HandoffNavigationSessions,
+} from './navigation.js'
 
 export type HandoffLocaleKey =
   | 'direct.action'
@@ -217,9 +221,8 @@ export function registerDirectHandoffAction(ctx: ClientContext): void {
       runDirect: async (messageId: DirectMessageId): Promise<void> => {
         // Keep compatibility with rc.6's narrow SessionStore declaration; the
         // live runtime exposes the stable binding/session command and open faces.
-        const sessions = ctx.sessions as unknown as {
+        const sessions = ctx.sessions as unknown as HandoffNavigationSessions & {
           binding(id: SessionId): { session: SessionFace } | undefined
-          open(id: SessionId): void
         }
         const session = sessions.binding(sessionId)?.session
         if (session === undefined) throw new Error('Handoff session is unavailable')
@@ -227,7 +230,7 @@ export function registerDirectHandoffAction(ctx: ClientContext): void {
           session,
           directHandoffCommand(String(messageId)),
         )
-        sessions.open(childId)
+        openHandoffChildIfCurrent(sessions, sessionId, childId)
       },
     }),
   }, DirectHandoffAction))
