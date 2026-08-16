@@ -44,6 +44,43 @@ type DirectActionProps = PropsRuntime<'conversation.chat.assistant-actions'>
   & InjectFace<DirectActionInjected>
   & PropsLocale<'handoff'>
 
+const ACTION_CLASS = 'dsh-handoff-direct-action'
+const ACTION_CSS = [
+  `.${ACTION_CLASS}{width:28px;height:28px;color:var(--dsw-alias-label-tertiary);cursor:pointer;background:transparent;border:none;border-radius:28px;justify-content:center;align-items:center;padding:6px;display:inline-flex}`,
+  `.${ACTION_CLASS}:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}`,
+  `.${ACTION_CLASS}:disabled{cursor:default;opacity:.4}`,
+  `.${ACTION_CLASS}:disabled:hover{background:transparent;color:var(--dsw-alias-label-tertiary)}`,
+].join('')
+
+let actionCssInstalled = false
+
+/** Install the IconActions-matching chrome once for the Web document. */
+function ensureActionCss(): void {
+  if (actionCssInstalled || typeof document === 'undefined') return
+  actionCssInstalled = true
+  const tag = document.createElement('style')
+  tag.dataset.pluginCss = ACTION_CLASS
+  tag.textContent = ACTION_CSS
+  document.head.appendChild(tag)
+}
+
+/** Outgoing-from-box glyph: pass this reply into a new session. */
+function HandoffIcon() {
+  return createElement('svg', {
+    width: 16,
+    height: 16,
+    viewBox: '0 0 16 16',
+    fill: 'none',
+    xmlns: 'http://www.w3.org/2000/svg',
+    'aria-hidden': true,
+  }, createElement('path', {
+    fill: 'currentColor',
+    fillRule: 'evenodd',
+    clipRule: 'evenodd',
+    d: 'M2.25 3.15c0-.72.58-1.3 1.3-1.3h5.05v1.35H3.6v9.6h8.8V8.9h1.35v3.9c0 .72-.58 1.3-1.3 1.3H3.55c-.72 0-1.3-.58-1.3-1.3V3.15Zm7.2-1.4h4.95v4.95h-1.35V4.06L7.9 8.2 6.94 7.25l5.16-5.15H9.45V1.75Z',
+  }))
+}
+
 /** Return the latest finalized model message only when it has visible text. */
 export function latestDirectMessageId(snapshot: ConversationSnapshot): DirectMessageId | undefined {
   for (let index = snapshot.nodes.length - 1; index >= 0; index -= 1) {
@@ -69,25 +106,15 @@ function DirectHandoffAction({ messageId, useSession, runDirect, t }: DirectActi
   }, [active, messageId, pending, runDirect])
 
   if (!active) return null
+  ensureActionCss()
   return createElement('button', {
     type: 'button',
+    className: ACTION_CLASS,
     disabled: pending,
     title: label,
     'aria-label': label,
     onClick,
-    style: {
-      minHeight: 24,
-      padding: '2px 7px',
-      border: '1px solid var(--dsw-color-border-subtle, currentColor)',
-      borderRadius: 6,
-      background: 'transparent',
-      color: 'inherit',
-      cursor: pending ? 'wait' : 'pointer',
-      font: 'inherit',
-      fontSize: 12,
-      opacity: pending ? 0.6 : 0.8,
-    },
-  }, label)
+  }, createElement(HandoffIcon))
 }
 
 /** Register locale copy and the latest-assistant action contribution. */

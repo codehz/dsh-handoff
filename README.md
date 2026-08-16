@@ -1,6 +1,6 @@
 # dsh-handoff
 
-DSH 外置插件：增加 `/handoff [focus instructions]`，并在最新一条非空模型回复下增加“直接 Handoff”按钮。对标 [omp `/handoff`](https://omp.sh/docs/handoff)：创建一个**新子会话**注入上下文并切换过去。旧会话完整保留，不自动发下一轮。
+DSH 外置插件：增加 `/handoff [focus instructions]`，并在最新一条非空模型回复的操作栏里增加与复制/反馈同风格的“直接 Handoff”图标按钮。对标 [omp `/handoff`](https://omp.sh/docs/handoff)：创建一个**新子会话**注入上下文并切换过去。旧会话完整保留，不自动发下一轮。
 
 ## 安装
 
