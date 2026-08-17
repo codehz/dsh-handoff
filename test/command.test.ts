@@ -5,15 +5,25 @@ import CommandRuntime from '@deepseek-ai/dsh-commands'
 import {
   createMessage,
   createUserMessage,
-  type GenerateOptions,
-  type StreamChunk,
 } from '@deepseek-ai/dsh-llm'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { SubagentResult, SubagentRun, SubagentStartRequest } from '@deepseek-ai/dsh-subagent'
 import * as handoff from '../src/index.js'
 import { directHandoffCommand } from '../src/direct.js'
+import { renderHandoffDocument } from '../src/render.js'
 import { formatHandoffSuccess, HANDOFF_PLUGIN } from '../src/result.js'
+import type { HandoffStructuredOutput } from '../src/schema.js'
 
-const DOCUMENT = ['## Goal', 'Ship handoff', '## Next Steps', '1. Continue'].join('\n')
+const STRUCTURED: HandoffStructuredOutput = {
+  goal: 'Ship handoff',
+  constraints: [],
+  progress: { done: [], inProgress: [], pending: [] },
+  decisions: [],
+  criticalContext: [],
+  nextSteps: ['Continue'],
+}
+
+const DOCUMENT = renderHandoffDocument(STRUCTURED)
 
 function appendExchange(session: Session, turn: number, user: string, assistant: string): void {
   session.append('turn/start', { turn })
@@ -41,27 +51,50 @@ function latestAssistantId(session: Session): string {
   throw new Error('fixture has no assistant message')
 }
 
-class StubLlm {
-  calls: GenerateOptions[] = []
-  document = DOCUMENT
-  empty = false
-  fail: Error | undefined
-  beforeFinish: (() => void) | undefined
+class StubSubagents {
+  calls: Array<{ name: string, request: SubagentStartRequest }> = []
+  structured: unknown = STRUCTURED
+  stopReason: SubagentResult['stopReason'] = 'completed'
+  failStart: Error | undefined
+  beforeResult: (() => void) | undefined
+  disposed = 0
 
-  async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
-    this.calls.push(options)
-    if (this.fail !== undefined) throw this.fail
-    options.signal?.throwIfAborted()
-    if (!this.empty) yield { type: 'text-delta', index: 0, text: this.document }
-    this.beforeFinish?.()
-    options.signal?.throwIfAborted()
-    yield { type: 'finish', reason: { kind: 'stop' } }
+  getProvider(name: string): { name: string } | undefined {
+    return name === 'spawn' ? { name: 'spawn' } : undefined
+  }
+
+  async start(name: string, request: SubagentStartRequest): Promise<SubagentRun> {
+    this.calls.push({ name, request })
+    if (this.failStart !== undefined) throw this.failStart
+    request.signal.throwIfAborted()
+
+    const result: SubagentResult = {
+      output: [],
+      structured: this.structured,
+      stopReason: this.stopReason,
+    }
+
+    const run: SubagentRun = {
+      id: SessionId('child-handoff'),
+      localAgent: undefined,
+      result: Promise.resolve().then(() => {
+        this.beforeResult?.()
+        if (request.signal.aborted) {
+          throw new Error('Handoff cancelled')
+        }
+        return result
+      }),
+      dispose: async () => {
+        this.disposed += 1
+      },
+    }
+    return run
   }
 }
 
 interface Harness {
   readonly ctx: Context
-  readonly llm: StubLlm
+  readonly subagents: StubSubagents
   readonly agent: Agent
   readonly session: Session
 }
@@ -72,8 +105,8 @@ async function harness(options: {
   readonly pending?: boolean
 } = {}): Promise<Harness> {
   const ctx = new Context()
-  const llm = new StubLlm()
-  ctx.provide('llm', llm as never)
+  const subagents = new StubSubagents()
+  ctx.provide('subagents', subagents as never)
   await ctx.plugin(CommandRuntime)
   await ctx.plugin(handoff)
 
@@ -108,7 +141,7 @@ async function harness(options: {
       return task(new AbortController().signal)
     },
   } as unknown as Agent
-  return { ctx, llm, agent, session }
+  return { ctx, subagents, agent, session }
 }
 
 async function run(
@@ -133,7 +166,7 @@ describe('handoff command registration', () => {
   test('registers an in-place command with an input hint', async () => {
     const fixture = await harness()
     expect(handoff.name).toBe('handoff')
-    expect(handoff.inject).toEqual(['commands', 'llm'])
+    expect(handoff.inject).toEqual(['commands', 'subagents'])
     expect(fixture.ctx.commands.list(fixture.agent)).toContainEqual({
       name: 'handoff',
       description: 'Replace this session context with a handoff checkpoint',
@@ -154,23 +187,33 @@ describe('/handoff', () => {
     })
     const queued = await harness({ pending: true })
     expect((await run(queued)).result.kind).toBe('error')
-    expect(running.llm.calls).toHaveLength(0)
+    expect(running.subagents.calls).toHaveLength(0)
   })
 
-  test('generates a document and replaces the complete current surface', async () => {
+  test('spawns a structured child and replaces the complete current surface', async () => {
     const fixture = await harness()
     const originalSurface = [...fixture.session.surface.nodes]
     const execution = await run(fixture, '/handoff continue the plan')
 
-    expect(fixture.llm.calls).toHaveLength(1)
-    const call = fixture.llm.calls[0]!
-    expect(call.provider).toBe('test')
-    expect(call.model).toBe('test-model')
-    expect(call.system).toBe('you are a coding agent')
-    expect(call.tools?.map(tool => tool.name)).toEqual(['bash'])
-    expect(call.purpose).toBe('compaction')
-    expect(call.sessionId).toBe(fixture.session.id)
-    expect(JSON.stringify(call.messages.at(-1)?.content)).toContain('Additional focus: continue the plan')
+    expect(fixture.subagents.calls).toHaveLength(1)
+    const call = fixture.subagents.calls[0]!
+    expect(call.name).toBe('spawn')
+    expect(call.request.agentOptions).toEqual({
+      provider: 'test',
+      model: 'test-model',
+      maxTokens: 8192,
+    })
+    expect(call.request.toolFilter).toEqual({ allow: [] })
+    expect(call.request.outputSchema).toBe(handoff.HANDOFF_OUTPUT_SCHEMA)
+    expect(call.request.label).toBe('handoff')
+    const promptText = call.request.prompt
+      .filter(block => block.type === 'text')
+      .map(block => block.text)
+      .join('\n')
+    expect(promptText).toContain('Additional focus from the operator:\ncontinue the plan')
+    expect(promptText).toContain('[user]:\nplease implement handoff')
+    expect(promptText).toContain('[assistant]:\nworking on it')
+    expect(fixture.subagents.disposed).toBe(1)
 
     expect(fixture.session.surface.nodes).toHaveLength(1)
     const checkpoint = checkpointEvent(fixture.session)
@@ -183,6 +226,8 @@ describe('/handoff', () => {
       .map(block => block.text)
       .join('\n')
     expect(content).toContain(DOCUMENT)
+    expect(content).toContain('## Goal')
+    expect(content).toContain('Ship handoff')
     expect(execution.result).toEqual({
       kind: 'success',
       text: formatHandoffSuccess(),
@@ -190,41 +235,46 @@ describe('/handoff', () => {
     })
   })
 
-  test('direct handoff reuses assistant text without an LLM call', async () => {
+  test('direct handoff reuses assistant text without a subagent', async () => {
     const fixture = await harness()
     const execution = await run(fixture, directHandoffCommand(latestAssistantId(fixture.session)))
     expect(execution.result.kind).toBe('success')
-    expect(fixture.llm.calls).toHaveLength(0)
+    expect(fixture.subagents.calls).toHaveLength(0)
     expect(JSON.stringify(fixture.session.deriveMessages()[0]?.content)).toContain('working on it')
   })
 
   test('can hand off again from an existing checkpoint', async () => {
     const fixture = await harness()
     expect((await run(fixture)).result.kind).toBe('success')
-    fixture.llm.document = '## Goal\nContinue again'
+    fixture.subagents.structured = {
+      ...STRUCTURED,
+      goal: 'Continue again',
+      nextSteps: ['Keep going'],
+    }
     expect((await run(fixture)).result.kind).toBe('success')
     expect(fixture.session.surface.nodes).toHaveLength(1)
     expect(JSON.stringify(fixture.session.deriveMessages()[0]?.content)).toContain('Continue again')
   })
 
-  test('keeps the original surface when generation fails or is empty', async () => {
+  test('keeps the original surface when generation fails or is invalid', async () => {
     const failed = await harness()
     const failedSurface = [...failed.session.surface.nodes]
-    failed.llm.fail = new Error('provider offline')
+    failed.subagents.failStart = new Error('provider offline')
     expect((await run(failed)).result).toEqual({ kind: 'error', text: 'Handoff failed: provider offline' })
     expect(failed.session.surface.nodes).toEqual(failedSurface)
 
     const empty = await harness()
     const emptySurface = [...empty.session.surface.nodes]
-    empty.llm.empty = true
+    empty.subagents.structured = undefined
     expect((await run(empty)).result.kind).toBe('error')
     expect(empty.session.surface.nodes).toEqual(emptySurface)
+    expect(empty.subagents.disposed).toBe(1)
   })
 
   test('rejects a surface change before commit without replacing it', async () => {
     const fixture = await harness()
     const originalSurface = [...fixture.session.surface.nodes]
-    fixture.llm.beforeFinish = () => {
+    fixture.subagents.beforeResult = () => {
       fixture.session.append('user/message', createUserMessage({
         content: [{ type: 'text', text: 'late context' }],
         source: { kind: 'user' },
@@ -238,12 +288,27 @@ describe('/handoff', () => {
     expect(fixture.session.surface.nodes).toHaveLength(originalSurface.length + 1)
   })
 
-  test('cancellation before commit leaves the surface unchanged', async () => {
+  test('aborted child result leaves the surface unchanged and disposes', async () => {
+    const fixture = await harness()
+    const surface = [...fixture.session.surface.nodes]
+    fixture.subagents.stopReason = 'aborted'
+    expect((await run(fixture)).result).toEqual({
+      kind: 'error',
+      text: 'Handoff cancelled.',
+    })
+    expect(fixture.session.surface.nodes).toEqual(surface)
+    expect(fixture.subagents.disposed).toBe(1)
+  })
+
+  test('cancellation mid-generation leaves the surface unchanged', async () => {
     const fixture = await harness()
     const surface = [...fixture.session.surface.nodes]
     const controller = new AbortController()
-    fixture.llm.beforeFinish = () => { controller.abort(new Error('operator cancelled')) }
-    await expect(run(fixture, '/handoff', controller.signal)).rejects.toThrow('operator cancelled')
+    fixture.subagents.beforeResult = () => {
+      controller.abort()
+    }
+    // Command runtime rejects when the invocation signal aborts mid-flight.
+    await expect(run(fixture, '/handoff', controller.signal)).rejects.toThrow()
     expect(fixture.session.surface.nodes).toEqual(surface)
   })
 })

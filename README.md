@@ -1,12 +1,14 @@
 # dsh-handoff
 
-DSH 外置插件：增加 `/handoff [focus instructions]`，并在已完成 turn 的操作栏中增加“直接 Handoff”按钮。Handoff 不再创建子会话，而是像一次会话内 checkpoint：把当前模型可见历史替换为一份完整交接文档，并在**同一个 session** 中等待用户下一条消息继续。
+DSH 外置插件：增加 `/handoff [focus instructions]`，并在已完成 turn 的操作栏中增加“直接 Handoff”按钮。Handoff 像一次会话内 checkpoint：把当前模型可见历史替换为一份完整交接文档，并在**同一个 session** 中等待用户下一条消息继续。
+
+生成路径会启动一个临时 **oneshot spawn 子会话**（可观测 running UI、结构化分节输出），仅用于生成文档；**checkpoint 仍落在当前 session**。Direct Handoff 不经子代理。
 
 > Handoff 会替换当前分支的全部模型上下文。若还想从原上下文继续，请在执行 Handoff **之前**使用 DSH 的 Fork 功能保留分支。
 
 ## 安装
 
-要求 DSH `0.1.0-rc.6` 量级以及 Node.js **>= 22.19.0**。
+要求 DSH `0.1.0-rc.6` 量级以及 Node.js **>= 22.19.0**。Profile 需注册 `spawn` subagent provider（如 `@deepseek-ai/dsh-subagent-spawn-in-process`）。
 
 ```bash
 cd /path/to/dsh-handoff
@@ -28,11 +30,11 @@ dsh plugin --profile web add /path/to/dsh-handoff
 
 - 当前 agent 必须空闲，inbox 也不能已有排队 prompt。
 - 当前 surface 必须至少包含一条模型可见消息。
-- `/handoff` 调用一次 LLM 生成结构化交接文档；可选参数会作为额外 focus instruction。
-- “直接 Handoff”原样使用所选 turn 最后一条助手回复的 text blocks，不调用 LLM。选择旧 turn 的回复意味着以该回复为 checkpoint，丢弃其后的模型可见上下文。
+- `/handoff` 通过 oneshot spawn 子代理生成结构化交接文档；可选参数会作为额外 focus instruction。Host 将 user/assistant 文本转录注入子代理（字符 cap，从最早截断），子代理无工具。
+- “直接 Handoff”原样使用所选 turn 最后一条助手回复的 text blocks，不创建子代理。选择旧 turn 的回复意味着以该回复为 checkpoint，丢弃其后的模型可见上下文。
 - 成功后仍停留在当前 Web 会话；聊天区显示一张默认折叠、可展开 Markdown 的 Handoff 上下文卡片。
 - 插件不会自动触发下一轮。用户下一条消息才会基于 checkpoint 开始工作。
-- 生成失败、取消或生成期间 surface 发生变化时，不提交 replacement。
+- 生成失败、取消、校验失败或生成期间 surface 发生变化时，不提交 replacement。
 
 ## 行为
 
@@ -40,18 +42,27 @@ dsh plugin --profile web add /path/to/dsh-handoff
 |---|---|
 | 当前会话 | 在 append-only log 中追加一条 `user/message`，source 为 `plugin: handoff`，并用 `surfaceOp: replace` 覆盖执行前的完整 surface |
 | 模型上下文 | 成功后 `deriveMessages()` 只包含 wrapped handoff checkpoint；旧事件仍存在于 session log，但不再进入后续模型请求 |
-| 生成 | 回放最近 routed request 的 system/tools 与当前 surface，把交接指令作为最后一条 user，走 `ctx.llm.stream`（`purpose: compaction` 仅用于请求用途标签） |
+| 生成 | Host 编排 oneshot `spawn` 子代理：注入 instruction + 转录，`outputSchema` 分节校验，Host 渲染 markdown 后 `wrapHandoffContext`；模型跟随父 agent 的 `provider`/`model`/`maxTokens` |
 | 并发 | 整个“快照、生成、稳定性检查、提交”在 `agent.runMaintenance` 中执行；普通 turn 与其他 maintenance 不会同时驱动 agent |
-| UI | 独立 conversation node 识别 handoff replacement，并渲染折叠式 checkpoint 卡；不打开或导航到其他 session |
-| 不发生 | 不创建 child agent/session，不复制 workspace/preset/权限，不自动 fork，不自动发送下一条 prompt |
+| UI | 独立 conversation node 识别 handoff replacement，并渲染折叠式 checkpoint 卡；生成期间可见临时子会话 running 状态；不导航到其他 session |
+| 不发生 | 不 fork 继承完整会话 seed，不复制 workspace/preset/权限，不自动 fork，不自动发送下一条 prompt；校验失败不重试、不替换 surface |
 | 非目标 | checkpoint 不使用 `compaction/*` 协议，也不提供 shadowed token 统计或压缩率 |
+
+## 配置
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `maxTokens` | `8192` | 子代理生成 token 上限 |
+| `transcriptCapChars` | `120000` | 注入子代理的 user/assistant 转录字符上限（超长从最早截断） |
+| `timeoutMs` | `600000` | 生成墙钟超时（超时 abort 子代理） |
 
 ## 失败与恢复
 
-- LLM 失败、空输出、取消：surface 保持原样。
+- 子代理失败、结构化校验失败、空输出、取消、超时：surface 保持原样。
 - 生成期间上下文变化：返回 changed 错误，新追加的上下文保留，但 handoff replacement 不落地。
 - replacement append 是同步原子提交；成功结果通过 `sourceEventSeq` 指向 checkpoint event。
 - 若需要旧上下文的可继续副本，请在 Handoff 前 Fork；插件不会隐式创建备份 session。
+- Profile 未注册 `spawn` provider 时 fail loud。
 
 ## 开发
 
@@ -60,4 +71,4 @@ pnpm install
 pnpm verify
 ```
 
-测试覆盖普通生成、Direct Handoff、重复 Handoff、完整 surface replacement、失败/取消不变性、surface 变化保护，以及 checkpoint conversation node 的识别和摘要提取。
+测试覆盖普通生成（stub `ctx.subagents.start`）、Direct Handoff、重复 Handoff、完整 surface replacement、失败/取消不变性、surface 变化保护，以及 checkpoint conversation node 的识别和摘要提取。

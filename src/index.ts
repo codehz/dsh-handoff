@@ -19,27 +19,48 @@ import { formatHandoffSuccess } from './result.js'
 export { applyHandoffCheckpoint, HandoffSurfaceChangedError, snapshotHandoffSurface } from './checkpoint.js'
 export { directHandoffCommand, DIRECT_HANDOFF_PREFIX, parseHandoffRequest } from './direct.js'
 export { formatHandoffSuccess, HANDOFF_PLUGIN, HANDOFF_SUCCESS_TEXT } from './result.js'
-export { renderHandoffInstruction, wrapHandoffContext } from './prompt.js'
+export { buildHandoffPrompt, renderHandoffInstruction, wrapHandoffContext } from './prompt.js'
+export { renderHandoffDocument } from './render.js'
+export {
+  HANDOFF_OUTPUT_SCHEMA,
+  parseHandoffStructuredOutput,
+  type HandoffDecision,
+  type HandoffProgress,
+  type HandoffStructuredOutput,
+} from './schema.js'
+export { buildHandoffTranscript, type HandoffTranscript } from './transcript.js'
 
 export const name = 'handoff'
-export const inject = ['commands', 'llm']
+export const inject = ['commands', 'subagents']
 
 export interface Config {
   /** Generation cap for the oneshot handoff request. */
   maxTokens?: number
+  /** Max characters of role-labeled transcript injected into the child prompt. */
+  transcriptCapChars?: number
+  /** Wall-clock budget for the oneshot spawn generation. */
+  timeoutMs?: number
 }
 
 export const Config: z<Config> = z.object({
   maxTokens: z.number().default(8192),
+  transcriptCapChars: z.number().default(120_000),
+  timeoutMs: z.number().default(600_000),
 })
 
 interface ResolvedConfig {
   readonly maxTokens: number
+  readonly transcriptCapChars: number
+  readonly timeoutMs: number
 }
 
 /** Register `/handoff` for every composed human-command adapter. */
 export function apply(ctx: Context, config: Config): void {
-  const resolved: ResolvedConfig = { maxTokens: config.maxTokens ?? 8192 }
+  const resolved: ResolvedConfig = {
+    maxTokens: config.maxTokens ?? 8192,
+    transcriptCapChars: config.transcriptCapChars ?? 120_000,
+    timeoutMs: config.timeoutMs ?? 600_000,
+  }
   const active = new Map<string, Promise<CommandResult>>()
 
   const handler = (invocation: CommandInvocation): Promise<CommandResult> => {

@@ -1,31 +1,29 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import {
-  BlockAssembler,
-  LlmError,
-  contentHasImage,
-  createUserMessage,
-  type ContentBlock,
-  type FinishReason,
-  type GenerateOptions,
-  type Message,
-} from '@deepseek-ai/dsh-llm'
-import { HANDOFF_PLUGIN } from './result.js'
-import { renderHandoffInstruction } from './prompt.js'
+import type { SubagentRun, SubagentStartRequest } from '@deepseek-ai/dsh-subagent'
+import { buildHandoffPrompt } from './prompt.js'
+import { renderHandoffDocument } from './render.js'
+import { HANDOFF_OUTPUT_SCHEMA, parseHandoffStructuredOutput } from './schema.js'
+import { buildHandoffTranscript } from './transcript.js'
 
 export interface GenerateHandoffConfig {
   readonly maxTokens: number
+  readonly transcriptCapChars: number
+  readonly timeoutMs: number
 }
 
+const HANDOFF_PERSONA = 'You write complete technical handoff documents so another agent can continue without the original conversation.'
+
 /**
- * Generate a handoff document by replaying the live request prefix and appending
- * the handoff instruction as the final user message (KV-cache aligned).
- * @param ctx - host context providing `ctx.llm`.
- * @param agent - source agent whose history is condensed.
+ * Generate a handoff document via a oneshot spawn subagent.
+ * Host injects a capped user/assistant transcript into the child prompt; the
+ * child has no tools and returns a structured payload that Host renders to markdown.
+ * @param ctx - host context providing `ctx.subagents`.
+ * @param agent - source agent whose surface is condensed.
  * @param focus - optional `/handoff` focus text.
- * @param config - generation limits.
- * @param signal - cancellation from the command adapter.
- * @returns non-empty markdown document.
+ * @param config - generation limits and caps.
+ * @param signal - cancellation from the command adapter / maintenance.
+ * @returns non-empty markdown document body.
  */
 export async function generateHandoffDocument(
   ctx: Context,
@@ -34,77 +32,89 @@ export async function generateHandoffDocument(
   config: GenerateHandoffConfig,
   signal: AbortSignal,
 ): Promise<string> {
-  const header = agent.session.requestHeader()
-  const latest = header?.config
-  const agentTarget = agent.options.provider !== undefined
-    && agent.options.provider.length > 0
-    && agent.options.model !== undefined
-    && agent.options.model.length > 0
-    ? { provider: agent.options.provider, model: agent.options.model }
-    : undefined
-  const target = latest === undefined
-    ? agentTarget
-    : { provider: latest.provider, model: latest.model }
-  if (target === undefined) {
+  signal.throwIfAborted()
+
+  const provider = agent.options.provider
+  const model = agent.options.model
+  if (provider === undefined || provider.length === 0
+    || model === undefined || model.length === 0) {
     throw new Error('No model available for handoff')
   }
 
-  const history = agent.session.deriveMessages()
-  const messages: Message[] = [
-    ...history,
-    createUserMessage({
-      content: [{ type: 'text', text: renderHandoffInstruction(focus) }],
-      source: { kind: 'plugin', plugin: HANDOFF_PLUGIN },
-    }),
-  ]
-  const options: GenerateOptions = {
-    provider: target.provider,
-    model: target.model,
-    messages,
-    maxTokens: config.maxTokens,
-    sessionId: agent.session.id,
-    purpose: 'compaction',
-    ...header?.system === undefined ? {} : { system: header.system },
-    ...header?.tools === undefined ? {} : { tools: [...header.tools] },
-    signal,
+  if (ctx.subagents.getProvider('spawn') === undefined) {
+    throw new Error('Handoff requires the spawn subagent provider')
   }
 
-  const assembler = new BlockAssembler()
-  for await (const chunk of ctx.llm.stream(options)) assembler.push(chunk)
-  const error = finishError(assembler.finish)
-  if (error !== undefined) throw error
+  const transcript = buildHandoffTranscript(agent.session, config.transcriptCapChars)
+  const promptText = buildHandoffPrompt(focus, transcript.text)
 
-  const document = textOf(assembler.blocks())
-  if (document.trim().length === 0) {
-    throw new Error('Handoff generation produced no content')
+  const timeout = AbortSignal.timeout(config.timeoutMs)
+  const combined = AbortSignal.any([signal, timeout])
+
+  const request: SubagentStartRequest = {
+    label: 'handoff',
+    prompt: [{ type: 'text', text: promptText }],
+    parent: agent,
+    signal: combined,
+    agentOptions: {
+      provider,
+      model,
+      maxTokens: config.maxTokens,
+    },
+    outputSchema: HANDOFF_OUTPUT_SCHEMA,
+    persona: HANDOFF_PERSONA,
+    toolFilter: { allow: [] },
   }
-  return document
+
+  let child: SubagentRun | undefined
+  try {
+    child = await ctx.subagents.start('spawn', request)
+    const result = await child.result
+
+    if (combined.aborted || signal.aborted) {
+      throw new Error('Handoff cancelled')
+    }
+    if (timeout.aborted) {
+      throw new Error('Handoff generation timed out')
+    }
+
+    if (result.stopReason === 'aborted') {
+      throw new Error('Handoff cancelled')
+    }
+    if (result.stopReason === 'max-tokens') {
+      throw new Error('Handoff generation truncated at the token cap')
+    }
+    if (result.stopReason === 'refusal') {
+      throw new Error('Handoff generation was refused by the model')
+    }
+    if (result.stopReason !== 'completed') {
+      const detail = textFromBlocks(result.output)
+      throw new Error(
+        detail.length > 0
+          ? `Handoff generation failed: ${detail}`
+          : `Handoff generation failed (${result.stopReason})`,
+      )
+    }
+
+    const structured = parseHandoffStructuredOutput(result.structured)
+    const document = renderHandoffDocument(structured)
+    if (document.trim().length === 0) {
+      throw new Error('Handoff generation produced no content')
+    }
+    return document
+  } finally {
+    if (child !== undefined) {
+      await child.dispose()
+    }
+  }
 }
 
-function finishError(finish: FinishReason): Error | undefined {
-  switch (finish.kind) {
-    case 'error':
-    case 'aborted': {
-      const error = new Error(finish.failure.message) as Error & { code?: string }
-      error.code = finish.failure.code
-      return error
-    }
-    case 'max-tokens': {
-      const error = new Error('Handoff generation truncated at the token cap') as Error & { code?: string }
-      error.code = 'MAX_TOKENS'
-      return error
-    }
-    default:
-      return undefined
-  }
-}
-
-function textOf(blocks: readonly ContentBlock[]): string {
-  if (contentHasImage(blocks)) {
-    throw new LlmError('handoff document cannot contain image output', 'UNSUPPORTED_CONTENT')
-  }
+function textFromBlocks(blocks: readonly { type: string, text?: string }[]): string {
   return blocks
-    .filter((block): block is Extract<ContentBlock, { type: 'text' }> => block.type === 'text')
+    .filter((block): block is { type: 'text', text: string } => (
+      block.type === 'text' && typeof block.text === 'string'
+    ))
     .map(block => block.text)
     .join('\n')
+    .trim()
 }
