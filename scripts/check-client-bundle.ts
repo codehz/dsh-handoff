@@ -13,6 +13,12 @@ if (
 ) {
   throw new Error('client bundle does not contain the direct handoff action')
 }
+if (
+  !bundle.includes('settings.plugin.item')
+  || !bundle.includes('dsh-handoff-settings')
+) {
+  throw new Error('client bundle does not contain the handoff settings card')
+}
 if (/require\(["'](?:node:|fs["']|path["']|module["'])/.test(bundle)) {
   throw new Error('client bundle contains a Node builtin require')
 }

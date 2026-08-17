@@ -52,9 +52,11 @@ dsh plugin --profile web add /path/to/dsh-handoff
 
 | 键 | 默认 | 说明 |
 |---|---|---|
-| `maxTokens` | `8192` | 子代理生成 token 上限 |
+| `maxTokens` | `8192` | 子代理生成 token 上限（1024–65536） |
 | `transcriptCapChars` | `120000` | 注入子代理的 user/assistant 转录字符上限（超长从最早截断） |
 | `timeoutMs` | `600000` | 生成墙钟超时（超时 abort 子代理） |
+
+三项均可在 Web **设置 → 插件 → 插件配置** 中的 Handoff 卡片里修改，也可写在 `$DSH_HOME/settings.yaml` 的 `handoff:` 段。有 settings 服务时，改动对下一次 `/handoff` 立即生效，无需重启。
 
 ## 失败与恢复
 

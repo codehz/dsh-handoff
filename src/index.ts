@@ -6,7 +6,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { CommandInvocation, CommandResult } from '@deepseek-ai/dsh-commands'
-import z from '@deepseek-ai/schemastery'
 import {
   applyHandoffCheckpoint,
   HandoffSurfaceChangedError,
@@ -15,6 +14,12 @@ import {
 import { parseHandoffRequest } from './direct.js'
 import { generateHandoffDocument } from './generate.js'
 import { formatHandoffSuccess } from './result.js'
+import { HandoffSettingsService } from './service.js'
+import {
+  ConfigSchema,
+  type HandoffConfig,
+  type HandoffSettings,
+} from './settings.js'
 
 export { applyHandoffCheckpoint, HandoffSurfaceChangedError, snapshotHandoffSurface } from './checkpoint.js'
 export { directHandoffCommand, DIRECT_HANDOFF_PREFIX, parseHandoffRequest } from './direct.js'
@@ -29,38 +34,33 @@ export {
   type HandoffStructuredOutput,
 } from './schema.js'
 export { buildHandoffTranscript, type HandoffTranscript } from './transcript.js'
+export {
+  ConfigSchema,
+  DEFAULT_MAX_TOKENS,
+  DEFAULT_TIMEOUT_MS,
+  DEFAULT_TRANSCRIPT_CAP_CHARS,
+  HANDOFF_SETTINGS_NAMESPACE,
+  HandoffSettingsSchema,
+  normalizeSettings,
+  type HandoffConfig,
+  type HandoffSettings,
+  type HandoffSettingsView,
+} from './settings.js'
+export { createSettingsRuntime } from './settings-runtime.js'
+export { HandoffSettingsService } from './service.js'
 
 export const name = 'handoff'
 export const inject = ['commands', 'subagents']
 
-export interface Config {
-  /** Generation cap for the oneshot handoff request. */
-  maxTokens?: number
-  /** Max characters of role-labeled transcript injected into the child prompt. */
-  transcriptCapChars?: number
-  /** Wall-clock budget for the oneshot spawn generation. */
-  timeoutMs?: number
-}
+/** @deprecated Prefer {@link HandoffConfig}; kept for cordis Config discovery. */
+export type Config = HandoffConfig
 
-export const Config: z<Config> = z.object({
-  maxTokens: z.number().default(8192),
-  transcriptCapChars: z.number().default(120_000),
-  timeoutMs: z.number().default(600_000),
-})
+/** Cordis plugin config schema (composition entry + settings base). */
+export const Config = ConfigSchema
 
-interface ResolvedConfig {
-  readonly maxTokens: number
-  readonly transcriptCapChars: number
-  readonly timeoutMs: number
-}
-
-/** Register `/handoff` for every composed human-command adapter. */
-export function apply(ctx: Context, config: Config): void {
-  const resolved: ResolvedConfig = {
-    maxTokens: config.maxTokens ?? 8192,
-    transcriptCapChars: config.transcriptCapChars ?? 120_000,
-    timeoutMs: config.timeoutMs ?? 600_000,
-  }
+/** Register `/handoff` and the settings remote for every composed host. */
+export function apply(ctx: Context, config: HandoffConfig = {}): void {
+  const settings = new HandoffSettingsService(ctx, config)
   const active = new Map<string, Promise<CommandResult>>()
 
   const handler = (invocation: CommandInvocation): Promise<CommandResult> => {
@@ -72,7 +72,7 @@ export function apply(ctx: Context, config: Config): void {
         text: 'Handoff is already running for this session.',
       })
     }
-    const operation = executeHandoff(ctx, invocation, resolved)
+    const operation = executeHandoff(ctx, invocation, settings.current())
     active.set(key, operation)
     const retire = (): void => { active.delete(key) }
     void operation.then(retire, retire)
@@ -93,7 +93,7 @@ export function apply(ctx: Context, config: Config): void {
 async function executeHandoff(
   ctx: Context,
   invocation: CommandInvocation,
-  config: ResolvedConfig,
+  config: HandoffSettings,
 ): Promise<CommandResult> {
   const gate = admissionError(invocation.agent, invocation.signal)
   if (gate !== undefined) return gate

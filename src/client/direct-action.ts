@@ -16,38 +16,9 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-commands/client'
 import { directHandoffCommand } from '../direct.js'
+import type { HandoffLocaleKey } from './locales.js'
 
-export type HandoffLocaleKey =
-  | 'direct.action'
-  | 'direct.pending'
-  | 'checkpoint.title'
-  | 'checkpoint.fallback'
-  | 'checkpoint.expand'
-  | 'checkpoint.collapse'
-
-const zh: Record<HandoffLocaleKey, string> = {
-  'direct.action': '直接 Handoff',
-  'direct.pending': '正在应用 Handoff',
-  'checkpoint.title': 'Handoff 上下文',
-  'checkpoint.fallback': '当前会话已从交接文档接续',
-  'checkpoint.expand': '展开 Handoff 文档',
-  'checkpoint.collapse': '收起 Handoff 文档',
-}
-
-const en: Record<HandoffLocaleKey, string> = {
-  'direct.action': 'Direct handoff',
-  'direct.pending': 'Applying handoff',
-  'checkpoint.title': 'Handoff context',
-  'checkpoint.fallback': 'This session now continues from the handoff document',
-  'checkpoint.expand': 'Expand handoff document',
-  'checkpoint.collapse': 'Collapse handoff document',
-}
-
-declare module '@deepseek-ai/dsh-client-ui-slots' {
-  interface LocaleNamespaceMap {
-    handoff: HandoffLocaleKey
-  }
-}
+export type { HandoffLocaleKey }
 
 type DirectMessageId = NonNullable<AssistantMessageNode['messageId']>
 
@@ -215,9 +186,8 @@ function DirectHandoffAction({ messageId, useSession, runDirect, t }: DirectActi
   }, createElement(HandoffIcon))
 }
 
-/** Register locale copy and the per-turn-tail action contribution. */
+/** Register the per-turn-tail action contribution. Locale dictionaries are owned by the client entry. */
 export function registerDirectHandoffAction(ctx: ClientContext): void {
-  ctx.effect(() => ctx.locale.register('handoff', { zh, en }), 'handoff: client dictionaries')
   ctx.slots.inject('conversation.chat.assistant-actions', () => ctx.slots.register({
     name: 'conversation.chat.assistant-actions',
     id: 'handoff-direct',
