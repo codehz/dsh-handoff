@@ -9,6 +9,14 @@ export type HandoffLocaleKey =
   | 'checkpoint.collapse'
   | 'settings.title'
   | 'settings.description'
+  | 'settings.model'
+  | 'settings.modelHint'
+  | 'settings.modelSession'
+  | 'settings.modelCustom'
+  | 'settings.provider'
+  | 'settings.providerHint'
+  | 'settings.modelId'
+  | 'settings.modelIdHint'
   | 'settings.maxTokens'
   | 'settings.maxTokensHint'
   | 'settings.transcriptCapChars'
@@ -26,6 +34,7 @@ export type HandoffLocaleKey =
   | 'settings.discard'
   | 'settings.saveFailed'
   | 'settings.invalidNumber'
+  | 'settings.invalidRoute'
 
 export const en: Record<HandoffLocaleKey, string> = {
   'direct.action': 'Direct handoff',
@@ -35,7 +44,15 @@ export const en: Record<HandoffLocaleKey, string> = {
   'checkpoint.expand': 'Expand handoff document',
   'checkpoint.collapse': 'Collapse handoff document',
   'settings.title': 'Handoff',
-  'settings.description': 'Generation limits for /handoff oneshot documents',
+  'settings.description': 'Model and generation limits for /handoff oneshot documents',
+  'settings.model': 'Model',
+  'settings.modelHint': 'Oneshot generation route. Session model follows the parent conversation.',
+  'settings.modelSession': 'Session model (default)',
+  'settings.modelCustom': 'Custom provider / model…',
+  'settings.provider': 'Provider',
+  'settings.providerHint': 'Registered provider route (for example deepseek-official).',
+  'settings.modelId': 'Model id',
+  'settings.modelIdHint': 'Provider-owned model id for oneshot handoff generation.',
   'settings.maxTokens': 'Max tokens',
   'settings.maxTokensHint': 'Token budget for the oneshot handoff generation (1024–65536).',
   'settings.transcriptCapChars': 'Transcript cap (chars)',
@@ -53,6 +70,7 @@ export const en: Record<HandoffLocaleKey, string> = {
   'settings.discard': 'Discard',
   'settings.saveFailed': 'Could not save. Check the values and try again.',
   'settings.invalidNumber': 'Enter a whole number in the allowed range.',
+  'settings.invalidRoute': 'Provider and model must both be set, or both left empty.',
 }
 
 export const zh: Record<HandoffLocaleKey, string> = {
@@ -63,7 +81,15 @@ export const zh: Record<HandoffLocaleKey, string> = {
   'checkpoint.expand': '展开 Handoff 文档',
   'checkpoint.collapse': '收起 Handoff 文档',
   'settings.title': 'Handoff',
-  'settings.description': '/handoff 一次性生成文档的限额',
+  'settings.description': '/handoff 一次性生成所用的模型与限额',
+  'settings.model': '模型',
+  'settings.modelHint': '一次性生成使用的模型路由。会话模型跟随当前会话。',
+  'settings.modelSession': '会话模型（默认）',
+  'settings.modelCustom': '自定义 provider / model…',
+  'settings.provider': 'Provider',
+  'settings.providerHint': '已注册的 provider 路由（例如 deepseek-official）。',
+  'settings.modelId': '模型 ID',
+  'settings.modelIdHint': '一次性生成交接文档使用的模型 ID。',
   'settings.maxTokens': '最大 token 数',
   'settings.maxTokensHint': '子代理生成交接文档的 token 上限（1024–65536）。',
   'settings.transcriptCapChars': '转录字符上限',
@@ -81,6 +107,7 @@ export const zh: Record<HandoffLocaleKey, string> = {
   'settings.discard': '丢弃',
   'settings.saveFailed': '保存失败，请检查数值后重试。',
   'settings.invalidNumber': '请输入允许范围内的整数。',
+  'settings.invalidRoute': 'Provider 与 model 必须同时填写，或都留空。',
 }
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {

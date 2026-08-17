@@ -42,7 +42,7 @@ dsh plugin --profile web add /path/to/dsh-handoff
 |---|---|
 | 当前会话 | 在 append-only log 中追加一条 `user/message`，source 为 `plugin: handoff`，并用 `surfaceOp: replace` 覆盖执行前的完整 surface |
 | 模型上下文 | 成功后 `deriveMessages()` 只包含 wrapped handoff checkpoint；旧事件仍存在于 session log，但不再进入后续模型请求 |
-| 生成 | Host 编排 oneshot `spawn` 子代理：注入 instruction + 转录，`outputSchema` 分节校验，Host 渲染 markdown 后 `wrapHandoffContext`；模型跟随父 agent 的 `provider`/`model`/`maxTokens` |
+| 生成 | Host 编排 oneshot `spawn` 子代理：注入 instruction + 转录，`outputSchema` 分节校验，Host 渲染 markdown 后 `wrapHandoffContext`；模型优先使用设置中的 `provider`/`model`，未配置时跟随父 agent；`maxTokens` 取设置值 |
 | 并发 | 整个“快照、生成、稳定性检查、提交”在 `agent.runMaintenance` 中执行；普通 turn 与其他 maintenance 不会同时驱动 agent |
 | UI | 独立 conversation node 识别 handoff replacement，并渲染折叠式 checkpoint 卡；生成期间可见临时子会话 running 状态；不导航到其他 session |
 | 不发生 | 不 fork 继承完整会话 seed，不复制 workspace/preset/权限，不自动 fork，不自动发送下一条 prompt；校验失败不重试、不替换 surface |
@@ -52,11 +52,12 @@ dsh plugin --profile web add /path/to/dsh-handoff
 
 | 键 | 默认 | 说明 |
 |---|---|---|
+| `provider` + `model` | （空） | 可选；同时填写时用于 oneshot 生成，否则跟随当前会话模型 |
 | `maxTokens` | `8192` | 子代理生成 token 上限（1024–65536） |
 | `transcriptCapChars` | `120000` | 注入子代理的 user/assistant 转录字符上限（超长从最早截断） |
 | `timeoutMs` | `600000` | 生成墙钟超时（超时 abort 子代理） |
 
-三项均可在 Web **设置 → 插件 → 插件配置** 中的 Handoff 卡片里修改，也可写在 `$DSH_HOME/settings.yaml` 的 `handoff:` 段。有 settings 服务时，改动对下一次 `/handoff` 立即生效，无需重启。
+均可在 Web **设置 → 插件 → 插件配置** 中的 Handoff 卡片里修改，也可写在 `$DSH_HOME/settings.yaml` 的 `handoff:` 段。有 settings 服务时，改动对下一次 `/handoff` 立即生效，无需重启。
 
 ## 失败与恢复
 

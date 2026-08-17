@@ -103,12 +103,13 @@ async function harness(options: {
   readonly messages?: boolean
   readonly status?: Agent['status']
   readonly pending?: boolean
+  readonly config?: handoff.HandoffConfig
 } = {}): Promise<Harness> {
   const ctx = new Context()
   const subagents = new StubSubagents()
   ctx.provide('subagents', subagents as never)
   await ctx.plugin(CommandRuntime)
-  await ctx.plugin(handoff)
+  await ctx.plugin(handoff, options.config ?? {})
 
   const session = Session.create(SessionId('source'), undefined, {
     version: 0,
@@ -232,6 +233,18 @@ describe('/handoff', () => {
       kind: 'success',
       text: formatHandoffSuccess(),
       sourceEventSeq: checkpoint.seq,
+    })
+  })
+
+  test('uses configured provider/model for oneshot generation', async () => {
+    const fixture = await harness({
+      config: { provider: 'override-provider', model: 'override-model', maxTokens: 4096 },
+    })
+    expect((await run(fixture)).result.kind).toBe('success')
+    expect(fixture.subagents.calls[0]?.request.agentOptions).toEqual({
+      provider: 'override-provider',
+      model: 'override-model',
+      maxTokens: 4096,
     })
   })
 

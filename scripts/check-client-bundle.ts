@@ -16,6 +16,7 @@ if (
 if (
   !bundle.includes('settings.plugin.item')
   || !bundle.includes('dsh-handoff-settings')
+  || !bundle.includes('dsh-handoff-model')
 ) {
   throw new Error('client bundle does not contain the handoff settings card')
 }

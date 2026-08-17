@@ -3,6 +3,7 @@ import {
   DEFAULT_MAX_TOKENS,
   DEFAULT_TIMEOUT_MS,
   DEFAULT_TRANSCRIPT_CAP_CHARS,
+  normalizeRoute,
   normalizeSettings,
 } from '../src/settings.js'
 import { createSettingsRuntime } from '../src/settings-runtime.js'
@@ -22,22 +23,49 @@ describe('handoff settings', () => {
     expect(() => normalizeSettings({ transcriptCapChars: 10 })).toThrow(/transcriptCapChars/)
   })
 
+  test('normalize accepts a paired model route and rejects half-pairs', () => {
+    expect(normalizeSettings({
+      provider: ' deepseek-official ',
+      model: ' deepseek-chat ',
+    })).toEqual({
+      maxTokens: DEFAULT_MAX_TOKENS,
+      transcriptCapChars: DEFAULT_TRANSCRIPT_CAP_CHARS,
+      timeoutMs: DEFAULT_TIMEOUT_MS,
+      provider: 'deepseek-official',
+      model: 'deepseek-chat',
+    })
+    expect(normalizeSettings({ provider: '', model: '  ' })).toEqual({
+      maxTokens: DEFAULT_MAX_TOKENS,
+      transcriptCapChars: DEFAULT_TRANSCRIPT_CAP_CHARS,
+      timeoutMs: DEFAULT_TIMEOUT_MS,
+    })
+    expect(() => normalizeSettings({ provider: 'deepseek-official' })).toThrow(/provider and model/)
+    expect(() => normalizeSettings({ model: 'deepseek-chat' })).toThrow(/provider and model/)
+    expect(normalizeRoute(undefined, undefined)).toEqual({})
+    expect(normalizeRoute('p', 'm')).toEqual({ provider: 'p', model: 'm' })
+  })
+
   test('runtime describe/update without a settings provider stays composition-only', async () => {
-    const runtime = createSettingsRuntime({ maxTokens: 4096 })
-    expect(runtime.current().maxTokens).toBe(4096)
+    const runtime = createSettingsRuntime({ maxTokens: 4096, provider: 'p', model: 'm' })
+    expect(runtime.current()).toMatchObject({ maxTokens: 4096, provider: 'p', model: 'm' })
     expect(runtime.describe()).toEqual({
       maxTokens: 4096,
       transcriptCapChars: DEFAULT_TRANSCRIPT_CAP_CHARS,
       timeoutMs: DEFAULT_TIMEOUT_MS,
+      provider: 'p',
+      model: 'm',
       writable: false,
     })
     const next = await runtime.update({
       maxTokens: 2048,
       transcriptCapChars: 50_000,
       timeoutMs: 60_000,
+      provider: 'other',
+      model: 'other-model',
     })
     expect(next.writable).toBe(false)
     expect(runtime.current().maxTokens).toBe(4096)
+    expect(runtime.current().provider).toBe('p')
   })
 
   test('typert contribution exposes settings endpoints', () => {

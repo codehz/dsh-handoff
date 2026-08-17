@@ -10,6 +10,10 @@ export interface GenerateHandoffConfig {
   readonly maxTokens: number
   readonly transcriptCapChars: number
   readonly timeoutMs: number
+  /** Optional oneshot provider override; must be paired with {@link model}. */
+  readonly provider?: string
+  /** Optional oneshot model override; must be paired with {@link provider}. */
+  readonly model?: string
 }
 
 const HANDOFF_PERSONA = 'You write complete technical handoff documents so another agent can continue without the original conversation.'
@@ -34,10 +38,9 @@ export async function generateHandoffDocument(
 ): Promise<string> {
   signal.throwIfAborted()
 
-  const provider = agent.options.provider
-  const model = agent.options.model
-  if (provider === undefined || provider.length === 0
-    || model === undefined || model.length === 0) {
+  const provider = nonEmpty(config.provider) ?? nonEmpty(agent.options.provider)
+  const model = nonEmpty(config.model) ?? nonEmpty(agent.options.model)
+  if (provider === undefined || model === undefined) {
     throw new Error('No model available for handoff')
   }
 
@@ -117,4 +120,10 @@ function textFromBlocks(blocks: readonly { type: string, text?: string }[]): str
     .map(block => block.text)
     .join('\n')
     .trim()
+}
+
+function nonEmpty(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.length === 0 ? undefined : trimmed
 }

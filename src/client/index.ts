@@ -1,10 +1,16 @@
 import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
-import type {} from '@deepseek-ai/dsh-api-remotes/client'
+import type {
+  IApiClient,
+  ModelProviderGroup,
+} from '@deepseek-ai/dsh-api-remotes/client'
 import { registerHandoffCheckpointCard } from './checkpoint-card.js'
 import { registerDirectHandoffAction } from './direct-action.js'
 import { en, zh } from './locales.js'
-import { registerHandoffSettingsCard } from './settings-card.js'
+import {
+  registerHandoffSettingsCard,
+  type HandoffModelOption,
+} from './settings-card.js'
 import type { HandoffSettings, HandoffSettingsView } from '../settings-shared.js'
 import TYPERT_REMOTE from '../remote.js'
 
@@ -29,10 +35,34 @@ export async function apply(ctx: ClientContext): Promise<() => Promise<void>> {
     const load = (): Promise<HandoffSettingsView> => unwrap(scope.remote.handoff.describeSettings())
     const save = (settings: HandoffSettings): Promise<HandoffSettingsView> =>
       unwrap(scope.remote.handoff.updateSettings(settings))
-    registerHandoffSettingsCard(scope, { load, save })
+
+    const loadModels = async (): Promise<readonly HandoffModelOption[]> => {
+      const connection = scope.get('connection') as { api: IApiClient } | undefined
+      if (connection?.api.llm === undefined) return []
+      const { result } = await connection.api.llm.models({})
+      if (!result.ok) return []
+      return flattenModelOptions(result.value.groups)
+    }
+
+    registerHandoffSettingsCard(scope, { load, save, loadModels })
   })
 
   return disposeRemote
+}
+
+function flattenModelOptions(groups: readonly ModelProviderGroup[]): HandoffModelOption[] {
+  const options: HandoffModelOption[] = []
+  for (const group of groups) {
+    for (const model of group.models) {
+      options.push({
+        provider: group.id,
+        providerName: group.name,
+        model: model.id,
+        modelName: model.name,
+      })
+    }
+  }
+  return options
 }
 
 export {

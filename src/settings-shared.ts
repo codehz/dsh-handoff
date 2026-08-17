@@ -19,6 +19,16 @@ export interface HandoffSettings {
   transcriptCapChars: number
   /** Wall-clock budget for the oneshot spawn generation. */
   timeoutMs: number
+  /**
+   * Optional provider route for oneshot generation. Must be paired with
+   * {@link model}; when both are absent the parent session route is used.
+   */
+  provider?: string
+  /**
+   * Optional model id for oneshot generation. Must be paired with
+   * {@link provider}; when both are absent the parent session route is used.
+   */
+  model?: string
 }
 
 /** Optional composition entry shape (pre-defaulting). */
@@ -26,6 +36,8 @@ export interface HandoffConfig {
   maxTokens?: number
   transcriptCapChars?: number
   timeoutMs?: number
+  provider?: string
+  model?: string
 }
 
 /** Browser-facing view, including whether the Host document accepts writes. */

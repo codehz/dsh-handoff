@@ -41,6 +41,7 @@ export {
   DEFAULT_TRANSCRIPT_CAP_CHARS,
   HANDOFF_SETTINGS_NAMESPACE,
   HandoffSettingsSchema,
+  normalizeRoute,
   normalizeSettings,
   type HandoffConfig,
   type HandoffSettings,
