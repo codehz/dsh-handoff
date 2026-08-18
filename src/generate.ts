@@ -5,6 +5,7 @@ import { buildHandoffPrompt } from './prompt.js'
 import { renderHandoffDocument } from './render.js'
 import { HANDOFF_OUTPUT_SCHEMA, parseHandoffStructuredOutput } from './schema.js'
 import { buildHandoffTranscript } from './transcript.js'
+import type { HandoffNotice } from './notices.js'
 
 export interface GenerateHandoffConfig {
   readonly maxTokens: number
@@ -27,6 +28,7 @@ const HANDOFF_PERSONA = 'You write complete technical handoff documents so anoth
  * @param focus - optional `/handoff` focus text.
  * @param config - generation limits and caps.
  * @param signal - cancellation from the command adapter / maintenance.
+ * @param notices - absorbable pending plugin notices to include in the transcript.
  * @returns non-empty markdown document body.
  */
 export async function generateHandoffDocument(
@@ -35,6 +37,7 @@ export async function generateHandoffDocument(
   focus: string | undefined,
   config: GenerateHandoffConfig,
   signal: AbortSignal,
+  notices: readonly HandoffNotice[] = [],
 ): Promise<string> {
   signal.throwIfAborted()
 
@@ -48,7 +51,7 @@ export async function generateHandoffDocument(
     throw new Error('Handoff requires the spawn subagent provider')
   }
 
-  const transcript = buildHandoffTranscript(agent.session, config.transcriptCapChars)
+  const transcript = buildHandoffTranscript(agent.session, config.transcriptCapChars, notices)
   const promptText = buildHandoffPrompt(focus, transcript.text)
 
   const timeout = AbortSignal.timeout(config.timeoutMs)

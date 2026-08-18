@@ -6,6 +6,8 @@ import {
   parseHandoffRequest,
 } from '../src/direct.js'
 import { directHandoffOutcome, isDirectHandoffMessage } from '../src/client/direct-action.js'
+import { appendHandoffNotices } from '../src/notices.js'
+import { wrapHandoffContext } from '../src/prompt.js'
 
 function messageId(text: string): ReturnType<typeof createMessage>['id'] {
   return createMessage({
@@ -34,6 +36,28 @@ describe('direct handoff command protocol', () => {
       kind: 'generate',
       focus: 'continue the plan',
     })
+  })
+})
+
+describe('direct handoff notice formatting', () => {
+  test('leaves documents unchanged without notices', () => {
+    expect(appendHandoffNotices('document', [])).toBe('document')
+  })
+
+  test('appends multiple notices inside stable explicit boundaries', () => {
+    const document = appendHandoffNotices('assistant handoff', [
+      { messageId: '1', summary: 'First', text: '# first result' },
+      { messageId: '2', summary: 'Second', text: 'second **result**' },
+    ])
+    expect(document).toContain('## Notices absorbed into this handoff')
+    expect(document).toContain('<handoff-notices>')
+    expect(document).toContain('<notice summary="First">')
+    expect(document.indexOf('First')).toBeLessThan(document.indexOf('Second'))
+    expect(document).toContain('# first result')
+    expect(document).toContain('second **result**')
+    const wrapped = wrapHandoffContext(document)
+    expect(wrapped.startsWith('<handoff-context>')).toBe(true)
+    expect(wrapped).toContain('</handoff-context>')
   })
 })
 

@@ -28,13 +28,13 @@ dsh plugin --profile web add /path/to/dsh-handoff
 /handoff continue from the approved plan
 ```
 
-- 当前 agent 必须空闲，inbox 也不能已有排队 prompt。
+- 当前 agent 必须空闲，且不能有阻塞性 pending input；pending `plugin` + `form: 'notice'` 消息会被吸收进 handoff，不会阻塞生成。
 - 当前 surface 必须至少包含一条模型可见消息。
-- `/handoff` 通过 oneshot spawn 子代理生成结构化交接文档；可选参数会作为额外 focus instruction。Host 将 user/assistant 文本转录注入子代理（字符 cap，从最早截断），子代理无工具。
+- `/handoff` 通过 oneshot spawn 子代理生成结构化交接文档；可选参数会作为额外 focus instruction。Host 将 user/assistant 文本和已捕获的 notice 转录注入子代理（字符 cap，从最早截断），子代理无工具。
 - “直接 Handoff”原样使用所选 turn 最后一条助手回复的 text blocks，不创建子代理。选择旧 turn 的回复意味着以该回复为 checkpoint，丢弃其后的模型可见上下文。
 - 成功后仍停留在当前 Web 会话；聊天区显示一张默认折叠、可展开 Markdown 的 Handoff 上下文卡片。
 - 插件不会自动触发下一轮。用户下一条消息才会基于 checkpoint 开始工作。
-- 生成失败、取消、校验失败或生成期间 surface 发生变化时，不提交 replacement。
+- 生成失败、取消、校验失败、生成期间 surface 发生变化或 pending input 发生变化时，不提交 replacement；已捕获的 notice 保留在 inbox。
 
 ## 行为
 
@@ -54,7 +54,7 @@ dsh plugin --profile web add /path/to/dsh-handoff
 |---|---|---|
 | `provider` + `model` | （空） | 可选；同时填写时用于 oneshot 生成，否则跟随当前会话模型 |
 | `maxTokens` | `8192` | 子代理生成 token 上限（1024–65536） |
-| `transcriptCapChars` | `120000` | 注入子代理的 user/assistant 转录字符上限（超长从最早截断） |
+| `transcriptCapChars` | `120000` | 注入子代理的 user/assistant + pending notice 转录字符上限（超长从最早截断） |
 | `timeoutMs` | `600000` | 生成墙钟超时（超时 abort 子代理） |
 
 均可在 Web **设置 → 插件 → 插件配置** 中的 Handoff 卡片里修改，也可写在 `$DSH_HOME/settings.yaml` 的 `handoff:` 段。有 settings 服务时，改动对下一次 `/handoff` 立即生效，无需重启。
@@ -62,7 +62,8 @@ dsh plugin --profile web add /path/to/dsh-handoff
 ## 失败与恢复
 
 - 子代理失败、结构化校验失败、空输出、取消、超时：surface 保持原样。
-- 生成期间上下文变化：返回 changed 错误，新追加的上下文保留，但 handoff replacement 不落地。
+- 生成期间上下文或 pending input 变化：返回 changed 错误，新追加的上下文和 pending input 保留，但 handoff replacement 不落地。
+- 只有 checkpoint 成功落地后，已吸收的 notice 才会从 inbox 移除。
 - replacement append 是同步原子提交；成功结果通过 `sourceEventSeq` 指向 checkpoint event。
 - 若需要旧上下文的可继续副本，请在 Handoff 前 Fork；插件不会隐式创建备份 session。
 - Profile 未注册 `spawn` provider 时 fail loud。

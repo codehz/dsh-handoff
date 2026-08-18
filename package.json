@@ -29,6 +29,7 @@
     "lib/checkpoint.js",
     "lib/direct.js",
     "lib/generate.js",
+    "lib/notices.js",
     "lib/prompt.js",
     "lib/render.js",
     "lib/result.js",

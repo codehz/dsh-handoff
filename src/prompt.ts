@@ -18,6 +18,8 @@ Fill every structured field with exact technical state, not abstractions:
 Do NOT call any tool or take any other action.
 Do NOT invent facts that are not supported by the transcript.
 
+Pending notices are part of the current technical state. Incorporate their factual outcomes into progress, criticalContext, decisions, or nextSteps as appropriate. Do not omit them merely because they are outside the conversation surface.
+
 Field guidance:
 - goal: what the user is trying to accomplish
 - constraints: constraints, preferences, or requirements mentioned

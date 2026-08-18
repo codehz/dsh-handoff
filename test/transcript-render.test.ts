@@ -7,6 +7,7 @@ import {
   type HandoffStructuredOutput,
 } from '../src/schema.js'
 import { buildHandoffTranscript } from '../src/transcript.js'
+import type { HandoffNotice } from '../src/notices.js'
 
 function sessionWithExchange(): Session {
   const session = Session.create(SessionId('t'), undefined, {
@@ -38,6 +39,45 @@ describe('buildHandoffTranscript', () => {
     expect(transcript.truncated).toBe(false)
     expect(transcript.text).toContain('[user]:\nhello world')
     expect(transcript.text).toContain('[assistant]:\nhi there')
+  })
+
+  test('includes notices as an explicit latest context segment', () => {
+    const notices: HandoffNotice[] = [{
+      messageId: 'notice-1',
+      summary: 'Commit completed',
+      text: 'Created commit abc123.',
+    }]
+    const transcript = buildHandoffTranscript(sessionWithExchange(), 10_000, notices)
+    expect(transcript.text).toContain('## Pending notices')
+    expect(transcript.text).toContain('[notice]')
+    expect(transcript.text).toContain('Summary: Commit completed')
+    expect(transcript.text).toContain('Created commit abc123.')
+    expect(transcript.text.indexOf('[notice]')).toBeGreaterThan(transcript.text.indexOf('[assistant]'))
+  })
+
+  test('keeps the newest notice segment under the total cap', () => {
+    const notices: HandoffNotice[] = [{
+      messageId: 'notice-2',
+      summary: 'Latest result',
+      text: 'Z'.repeat(200),
+    }]
+    const full = buildHandoffTranscript(sessionWithExchange(), 10_000, notices)
+    const transcript = buildHandoffTranscript(sessionWithExchange(), full.text.length - 20, notices)
+    expect(transcript.truncated).toBe(true)
+    expect(transcript.text.length).toBeLessThanOrEqual(full.text.length - 20)
+    expect(transcript.text).toContain('Latest result')
+    expect(transcript.text).toContain('Z'.repeat(200))
+    expect(transcript.text).not.toContain('hello world')
+  })
+
+  test('falls back to the notice summary when its content has no text block', () => {
+    const transcript = buildHandoffTranscript(sessionWithExchange(), 10_000, [{
+      messageId: 'notice-3',
+      summary: 'Fallback summary',
+      text: 'Fallback summary',
+    }])
+    expect(transcript.text).toContain('Summary: Fallback summary')
+    expect(transcript.text).toContain('Fallback summary')
   })
 
   test('drops earliest segments when over the character cap', () => {

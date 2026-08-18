@@ -13,6 +13,13 @@ import {
 } from './checkpoint.js'
 import { parseHandoffRequest } from './direct.js'
 import { generateHandoffDocument } from './generate.js'
+import {
+  appendHandoffNotices,
+  HandoffPendingChangedError,
+  inspectPending,
+  pendingSnapshotEquals,
+  removeAbsorbedNotices,
+} from './notices.js'
 import { formatHandoffSuccess } from './result.js'
 import { HandoffSettingsService } from './service.js'
 import {
@@ -34,6 +41,16 @@ export {
   type HandoffStructuredOutput,
 } from './schema.js'
 export { buildHandoffTranscript, type HandoffTranscript } from './transcript.js'
+export {
+  appendHandoffNotices,
+  HandoffPendingChangedError,
+  inspectPending,
+  pendingSnapshotEquals,
+  removeAbsorbedNotices,
+  type HandoffNotice,
+  type HandoffPendingInspection,
+  type HandoffPendingSnapshot,
+} from './notices.js'
 export {
   ConfigSchema,
   DEFAULT_MAX_TOKENS,
@@ -109,17 +126,33 @@ async function executeHandoff(
       const signal = AbortSignal.any([invocation.signal, agentSignal])
       signal.throwIfAborted()
       const surface = snapshotHandoffSurface(invocation.agent.session)
+      const pending = inspectPending(invocation.agent)
+      if (pending.blockingMessages.length > 0) {
+        throw new HandoffPendingChangedError('The pending input changed while the handoff was being prepared')
+      }
+
       const document = request.kind === 'direct'
-        ? directHandoffDocument(invocation.agent, request.messageId)
+        ? appendHandoffNotices(
+            directHandoffDocument(invocation.agent, request.messageId),
+            pending.notices,
+          )
         : await generateHandoffDocument(
             ctx,
             invocation.agent,
             request.focus,
             config,
             signal,
+            pending.notices,
           )
       signal.throwIfAborted()
-      return applyHandoffCheckpoint(invocation.agent.session, surface, document)
+      const latestPending = inspectPending(invocation.agent)
+      if (latestPending.blockingMessages.length > 0
+        || !pendingSnapshotEquals(pending, latestPending)) {
+        throw new HandoffPendingChangedError('The pending input changed while the handoff was being prepared')
+      }
+      const checkpointSeq = applyHandoffCheckpoint(invocation.agent.session, surface, document)
+      removeAbsorbedNotices(invocation.agent, pending.notices)
+      return checkpointSeq
     })
     return {
       kind: 'success',
@@ -134,6 +167,12 @@ async function executeHandoff(
         text: 'The conversation changed while the handoff was being prepared. Nothing was replaced.',
       }
     }
+    if (error instanceof HandoffPendingChangedError) {
+      return {
+        kind: 'error',
+        text: 'The pending input changed while the handoff was being prepared. Nothing was replaced.',
+      }
+    }
     const message = error instanceof Error ? error.message : String(error)
     if (message === 'Handoff cancelled' || /abort/i.test(message)) {
       return { kind: 'error', text: 'Handoff cancelled.' }
@@ -144,10 +183,14 @@ async function executeHandoff(
 
 function admissionError(agent: Agent, signal: AbortSignal): CommandResult | undefined {
   if (signal.aborted) return { kind: 'error', text: 'Handoff cancelled.' }
-  if (agent.status !== 'idle' || agent.inbox.hasPending) {
+  if (agent.status !== 'idle') {
+    return { kind: 'error', text: 'Handoff is unavailable because the agent is running.' }
+  }
+  const pending = inspectPending(agent)
+  if (pending.blockingMessages.length > 0) {
     return {
       kind: 'error',
-      text: 'Handoff is unavailable because the agent is not idle.',
+      text: 'Handoff is unavailable because the agent has pending input.',
     }
   }
   if (agent.session.surface.nodes.length === 0) {

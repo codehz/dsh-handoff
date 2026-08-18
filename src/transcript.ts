@@ -4,6 +4,7 @@
  */
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
+import type { HandoffNotice } from './notices.js'
 
 /** Role-labeled transcript after optional earliest-first truncation. */
 export interface HandoffTranscript {
@@ -26,9 +27,14 @@ function textOf(blocks: readonly ContentBlock[]): string {
  * Tool results and non-text blocks are omitted by design.
  * @param session - source session whose surface is condensed.
  * @param capChars - maximum characters retained (earliest content dropped first).
+ * @param notices - pending plugin notices appended as the newest segment.
  * @returns labeled transcript text and whether earliest content was dropped.
  */
-export function buildHandoffTranscript(session: Session, capChars: number): HandoffTranscript {
+export function buildHandoffTranscript(
+  session: Session,
+  capChars: number,
+  notices: readonly HandoffNotice[] = [],
+): HandoffTranscript {
   if (!Number.isSafeInteger(capChars) || capChars < 1) {
     throw new TypeError('transcriptCapChars must be a positive safe integer')
   }
@@ -48,6 +54,23 @@ export function buildHandoffTranscript(session: Session, capChars: number): Hand
       const text = textOf(event.data.message.content)
       if (text.length > 0) segments.push(`[assistant]:\n${text}`)
     }
+  }
+
+  if (notices.length > 0) {
+    segments.push([
+      '## Pending notices',
+      '',
+      'The following notices were pending in the Agent inbox when handoff started.',
+      'They are factual plugin-provided context that must be incorporated into the handoff document.',
+      'They are not new user requests.',
+      '',
+      notices.map(notice => [
+        '[notice]',
+        `Summary: ${notice.summary}`,
+        'Content:',
+        notice.text,
+      ].join('\n')).join('\n\n'),
+    ].join('\n'))
   }
 
   if (segments.length === 0) {
