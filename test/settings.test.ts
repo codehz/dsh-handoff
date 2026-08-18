@@ -7,6 +7,7 @@ import {
   normalizeSettings,
 } from '../src/settings.js'
 import { createSettingsRuntime } from '../src/settings-runtime.js'
+import { registerHandoffSettingsCard } from '../src/client/settings-card.js'
 import { TYPERT } from '../src/typert.js'
 import { handoffDescriptors } from '../src/typert-descriptors.js'
 
@@ -66,6 +67,35 @@ describe('handoff settings', () => {
     expect(next.writable).toBe(false)
     expect(runtime.current().maxTokens).toBe(4096)
     expect(runtime.current().provider).toBe('p')
+  })
+
+  test('registers the settings card with keyed slot options', () => {
+    const registrations: Record<string, unknown>[] = []
+    const ctx = {
+      slots: {
+        inject(_name: string, factory: () => unknown): void { factory() },
+        register(options: Record<string, unknown>): unknown {
+          registrations.push(options)
+          return options
+        },
+      },
+    }
+    registerHandoffSettingsCard(ctx as never, {
+      load: async () => ({
+        maxTokens: DEFAULT_MAX_TOKENS,
+        transcriptCapChars: DEFAULT_TRANSCRIPT_CAP_CHARS,
+        timeoutMs: DEFAULT_TIMEOUT_MS,
+        writable: false,
+      }),
+      save: async settings => ({ ...settings, writable: false }),
+    })
+    expect(registrations).toHaveLength(1)
+    expect(registrations[0]).toMatchObject({
+      name: 'settings.plugin.item',
+      key: 'handoff',
+    })
+    expect(registrations[0]).not.toHaveProperty('id')
+    expect(registrations[0]).not.toHaveProperty('order')
   })
 
   test('typert contribution exposes settings endpoints', () => {

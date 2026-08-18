@@ -18,10 +18,10 @@ import {
 import type { HandoffLocaleKey } from './locales.js'
 
 // Declared by ui-settings-plugins at runtime; external plugins may register cards
-// into this list without depending on that package's client bundle.
+// into this keyed slot without depending on that package's client bundle.
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface SlotMap {
-    'settings.plugin.item': { kind: 'list'; scope: 'root'; owner: { children?: never } }
+    'settings.plugin.item': { kind: 'keyed'; scope: 'root'; owner: { children?: never } }
   }
 }
 
@@ -601,8 +601,7 @@ export function registerHandoffSettingsCard(
 ): void {
   ctx.slots.inject('settings.plugin.item', () => ctx.slots.register({
     name: 'settings.plugin.item',
-    id: 'handoff',
-    order: 40,
+    key: 'handoff',
     locale: 'handoff',
     inject: () => options,
   }, HandoffSettingsCard))
